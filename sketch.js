@@ -27,6 +27,12 @@ let fadeInDuration = 300;         // Fade in duration for sentences
 let fadeOutDuration = 300;        // Fade out duration for sentences
 let particleFadeDuration = 500;   // How long particles take to fade out/in
 
+// New slideshow trigger system - 1 second delay from last key press
+let slideshowTriggerDelay = 1000; // 1 second delay for slideshow trigger
+let lastKeyPressTime = 0;         // Time of the last key press
+let lastKeyPressed = null;        // The last key that was pressed
+let slideshowTriggered = false;   // Whether slideshow has been triggered for current key sequence
+
 // Slideshow state
 let slideshowState = "none";      // "fading_out", "showing", "fading_in", "none"
 let slideshowStartTime = 0;
@@ -69,12 +75,6 @@ let targetM = m;                  // Target pattern values
 let targetN = n;
 let originalM = m;                // Original pattern values before disorganization
 let originalN = n;
-
-// Key press timing for distinguishing press vs hold
-let keyPressStartTimes = {};      // Track when each key was first pressed
-let quickChangeThreshold = 100;   // Time in ms to consider a "quick press"
-let holdThreshold = 300;          // Time in ms before key hold triggers randomness
-let keysSlideshowTriggered = new Set(); // Track which keys have already triggered slideshow in current hold
 
 // ===== SOUND SYSTEM =====
 let sounds = {};
@@ -188,68 +188,47 @@ function draw() {
   let currentTimeMs = millis();
   let timeInState = currentTimeMs - stateStartTime;
   
+  // Check for slideshow trigger - 1 second after last key press
+  if (lastKeyPressed && !slideshowTriggered && 
+      (currentTimeMs - lastKeyPressTime >= slideshowTriggerDelay)) {
+    
+    // Trigger slideshow for the last key pressed
+    slideshowTriggered = true;
+    slideshowState = "fading_out";
+    slideshowStartTime = currentTimeMs;
+    currentSentenceIndex = 0;
+    currentSlideshowKey = lastKeyPressed;
+    
+    // Turn off all MIDI notes
+    for (let key of keysPressed) {
+      sendMIDINoteOff(key);
+    }
+    
+    particleState = "slideshow";
+    stateStartTime = currentTimeMs;
+    
+    console.log("SLIDESHOW TRIGGERED! Key", lastKeyPressed, "after 1 second delay");
+  }
+  
   switch(particleState) {
     case "disorganizing":
-      // Check if any key has been held long enough to trigger slideshow
-      let shouldTriggerSlideshow = false;
-      let triggerKey = null;
-      for (let key in keyPressStartTimes) {
-        if (keyPressStartTimes[key] && 
-            (currentTimeMs - keyPressStartTimes[key] >= disorganizeDuration) &&
-            !keysSlideshowTriggered.has(key)) {
-          shouldTriggerSlideshow = true;
-          triggerKey = key;
-          console.log("SLIDESHOW TRIGGERED! Key", key, "held for", currentTimeMs - keyPressStartTimes[key], "ms");
-          break;
-        }
-      }
-      
-      if (shouldTriggerSlideshow) {
-        // Mark this key as having triggered a slideshow
-        keysSlideshowTriggered.add(triggerKey);
-        
-        // Start slideshow mode
-        slideshowState = "fading_out";
-        slideshowStartTime = currentTimeMs;
-        currentSentenceIndex = 0;
-        // Get the triggered key for the slideshow
-        currentSlideshowKey = triggerKey;
-        // Turn off all MIDI notes
-        for (let key of keysPressed) {
-          sendMIDINoteOff(key);
-        }
-        particleState = "slideshow";
-        stateStartTime = currentTimeMs;
-      }
       // Check if no keys are held - if so, revert to original pattern
-      else if (keysPressed.size === 0) {
+      if (keysPressed.size === 0) {
         targetM = originalM;
         targetN = originalN;
         particleState = "reorganizing";
         stateStartTime = currentTimeMs;
       }
-      // Stay in disorganizing state while keys are held (don't transition to random early)
       break;
       
     case "reorganizing":
       // Check if keys are held during reorganization - go to disorganizing state
       if (keysPressed.size > 0) {
-        // Check if any key has been held long enough to trigger disorganization
-        let shouldGoDisorganizing = false;
-        for (let key of keysPressed) {
-          if (keyPressStartTimes[key] && (currentTimeMs - keyPressStartTimes[key] > holdThreshold)) {
-            shouldGoDisorganizing = true;
-            break;
-          }
-        }
-        
-        if (shouldGoDisorganizing) {
-          // Store current pattern as original before disorganizing
-          originalM = m;
-          originalN = n;
-          particleState = "disorganizing";
-          stateStartTime = currentTimeMs;
-        }
+        // Store current pattern as original before disorganizing
+        originalM = m;
+        originalN = n;
+        particleState = "disorganizing";
+        stateStartTime = currentTimeMs;
       } else if (timeInState >= reorganizeDuration) {
         particleState = "organized";
         stateStartTime = currentTimeMs;
@@ -259,22 +238,11 @@ function draw() {
     case "organized":
       // Check if keys are held - go to disorganizing state
       if (keysPressed.size > 0) {
-        // Check if any key has been held long enough to trigger disorganization
-        let shouldGoDisorganizing = false;
-        for (let key of keysPressed) {
-          if (keyPressStartTimes[key] && (currentTimeMs - keyPressStartTimes[key] > holdThreshold)) {
-            shouldGoDisorganizing = true;
-            break;
-          }
-        }
-        
-        if (shouldGoDisorganizing) {
-          // Store current pattern as original before disorganizing
-          originalM = m;
-          originalN = n;
-          particleState = "disorganizing";
-          stateStartTime = currentTimeMs;
-        }
+        // Store current pattern as original before disorganizing
+        originalM = m;
+        originalN = n;
+        particleState = "disorganizing";
+        stateStartTime = currentTimeMs;
       }
       break;
       
@@ -284,36 +252,6 @@ function draw() {
       break;
       
     case "random":
-      // Check if any key has been held long enough to trigger slideshow
-      let shouldTriggerSlideshowRandom = false;
-      let triggerKeyRandom = null;
-      for (let key in keyPressStartTimes) {
-        if (keyPressStartTimes[key] && 
-            (currentTimeMs - keyPressStartTimes[key] >= disorganizeDuration) &&
-            !keysSlideshowTriggered.has(key)) {
-          shouldTriggerSlideshowRandom = true;
-          triggerKeyRandom = key;
-          break;
-        }
-      }
-      
-      if (shouldTriggerSlideshowRandom) {
-        // Mark this key as having triggered a slideshow
-        keysSlideshowTriggered.add(triggerKeyRandom);
-        
-        // Start slideshow mode
-        slideshowState = "fading_out";
-        slideshowStartTime = currentTimeMs;
-        currentSentenceIndex = 0;
-        // Get the triggered key for the slideshow
-        currentSlideshowKey = triggerKeyRandom;
-        // Turn off all MIDI notes
-        for (let key of keysPressed) {
-          sendMIDINoteOff(key);
-        }
-        particleState = "slideshow";
-        stateStartTime = currentTimeMs;
-      }
       // Stay in random state while keys are held
       // Only transition to reorganizing when keys are released (handled in keyReleased)
       break;
@@ -373,6 +311,11 @@ function handleSlideshowState(currentTimeMs) {
         stateStartTime = currentTimeMs;
         particleOpacity = 255;
         currentSlideshowKey = null;
+        
+        // Reset slideshow tracking
+        lastKeyPressed = null;
+        lastKeyPressTime = 0;
+        slideshowTriggered = false;
       }
       break;
   }
@@ -568,11 +511,18 @@ function keyPressed() {
     
     // Add key to pressed set if not already there
     if (!keysPressed.has(key)) {
+      // Update last key pressed tracking for slideshow system - only on NEW key press
+      // BUT NOT during an active slideshow
+      if (particleState !== "slideshow") {
+        lastKeyPressed = key;
+        lastKeyPressTime = millis();
+        slideshowTriggered = false; // Reset slideshow trigger for new key sequence
+      }
+      
       // Clear any existing auto-triggered keys when a new key is pressed
       clearAutoTriggeredKeys();
       
       keysPressed.add(key);
-      keyPressStartTimes[key] = millis(); // Record the start time of the key press
       
       // Check if this key press should trigger a minor chord completion
       let keyCombo = null;
@@ -601,6 +551,7 @@ function keyPressed() {
         generateNewPattern();
       }
     }
+    // Note: No else clause needed - we don't update slideshow timing for key repeats/holds
   }
 }
 
@@ -618,18 +569,15 @@ function keyReleased() {
     // Remove key from pressed set
     keysPressed.delete(key);
     
-    // Clean up timing tracking
-    delete keyPressStartTimes[key];
-    
-    // Clear slideshow tracking for this key
-    keysSlideshowTriggered.delete(key);
-    
     // Clear auto-triggered keys when keys are released
     clearAutoTriggeredKeys();
     
     // Reset combination tracking when keys are released
     if (keysPressed.size === 0) {
       currentCombination = null;
+      
+      // Don't reset slideshow tracking when keys are released!
+      // Slideshow should still trigger based on press timing, not hold state
       
       // Don't interrupt slideshow - let it play to completion
       // If we're in random state and no keys are held, start reorganizing
