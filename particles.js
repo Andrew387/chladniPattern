@@ -70,6 +70,10 @@ class Particle {
         let maxSpeedMultiplier = 1 + (progress * 1.5); // 1x to 2.5x speed
         this.velocity.limit(this.maxSpeed * maxSpeedMultiplier);
         
+      } else if (particleState === "slideshow") {
+        // During slideshow, particles slowly settle and stop moving
+        this.velocity.mult(0.95); // Gradually slow down
+        
       } else if (particleState === "random") {
         // Random wandering movement
         this.acceleration.add(p5.Vector.random2D().mult(0.1));
@@ -104,7 +108,7 @@ class Particle {
     }
     
     display() {
-      stroke(255);
+      stroke(255, particleOpacity);
       point(this.position.x, this.position.y);
     }
   }

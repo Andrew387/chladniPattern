@@ -11,7 +11,6 @@ https://www.pattvira.com/
 let particles = []; let num = 8000;
 let m = 5; let n = 4; let threshold = 0.05;
 let minMN = 1; let maxMN = 6;
-let changePattern = true;
 let margin = 50; let w1, w2, h1, h2;
 let scl = 1;
 
@@ -19,7 +18,45 @@ let scl = 1;
 // These control the duration of each phase (in milliseconds)
 let disorganizeDuration = 2000;    // How long particles disorganize (chaotic movement)
 let randomDuration = 600;         // How long particles move randomly  
-let reorganizeDuration = 200;     // How long particles take to settle into pattern
+let reorganizeDuration = 150;     // How long particles take to settle into pattern (reduced for quicker changes)
+
+// ===== SLIDESHOW SYSTEM =====
+let slideshowDuration = 3000;     // Total duration for slideshow (3 seconds)
+let sentenceDuration = 1000;      // Duration each sentence displays (1 second)
+let fadeInDuration = 300;         // Fade in duration for sentences
+let fadeOutDuration = 300;        // Fade out duration for sentences
+let particleFadeDuration = 500;   // How long particles take to fade out/in
+
+// Slideshow state
+let slideshowState = "none";      // "fading_out", "showing", "fading_in", "none"
+let slideshowStartTime = 0;
+let currentSentenceIndex = 0;
+let currentSlideshowKey = null;
+let particleOpacity = 255;
+
+// Text content for each key
+const slideshowTexts = {
+  'w': [
+    "The cosmic winds carry ancient melodies",
+    "Through stellar nurseries where stars are born", 
+    "Each note a world waiting to be discovered"
+  ],
+  'a': [
+    "In the depths of space-time",
+    "Harmonies bend reality itself",
+    "Creating bridges between dimensions"
+  ],
+  's': [
+    "Gravitational waves sing their eternal song",
+    "Pulsing through the fabric of existence",
+    "A rhythm older than time itself"
+  ],
+  'd': [
+    "At the edge of known space",
+    "New frequencies emerge from the void",
+    "Calling us toward infinite possibilities"
+  ]
+};
 
 // State management
 let particleState = "organized";   // "disorganizing", "random", "reorganizing", "organized"
@@ -28,6 +65,12 @@ let targetM = m;                  // Target pattern values
 let targetN = n;
 let originalM = m;                // Original pattern values before disorganization
 let originalN = n;
+
+// Key press timing for distinguishing press vs hold
+let keyPressStartTimes = {};      // Track when each key was first pressed
+let quickChangeThreshold = 100;   // Time in ms to consider a "quick press"
+let holdThreshold = 300;          // Time in ms before key hold triggers randomness
+let keysSlideshowTriggered = new Set(); // Track which keys have already triggered slideshow in current hold
 
 // ===== SOUND SYSTEM =====
 let sounds = {};
@@ -101,38 +144,230 @@ function draw() {
   
   switch(particleState) {
     case "disorganizing":
+      // Check if keys have been held long enough total to trigger slideshow
+      if (keysPressed.size > 0) {
+        let shouldTriggerSlideshow = false;
+        let triggerKey = null;
+        for (let key of keysPressed) {
+          if (keyPressStartTimes[key] && 
+              (currentTimeMs - keyPressStartTimes[key] >= disorganizeDuration) &&
+              !keysSlideshowTriggered.has(key)) {
+            shouldTriggerSlideshow = true;
+            triggerKey = key;
+            console.log("SLIDESHOW TRIGGERED! Key", key, "held for", currentTimeMs - keyPressStartTimes[key], "ms");
+            break;
+          }
+        }
+        
+        if (shouldTriggerSlideshow) {
+          // Mark this key as having triggered a slideshow
+          keysSlideshowTriggered.add(triggerKey);
+          
+          // Start slideshow mode
+          slideshowState = "fading_out";
+          slideshowStartTime = currentTimeMs;
+          currentSentenceIndex = 0;
+          // Get the first pressed key for the slideshow
+          currentSlideshowKey = triggerKey;
+          // Turn off all MIDI notes
+          for (let key of keysPressed) {
+            sendMIDINoteOff(key);
+          }
+          particleState = "slideshow";
+          stateStartTime = currentTimeMs;
+        }
+      }
       // Check if no keys are held - if so, revert to original pattern
-      if (keysPressed.size === 0) {
+      else if (keysPressed.size === 0) {
         targetM = originalM;
         targetN = originalN;
         particleState = "reorganizing";
         stateStartTime = currentTimeMs;
-      } else if (timeInState >= disorganizeDuration) {
-        particleState = "random";
-        stateStartTime = currentTimeMs;
       }
-      break;
-      
-    case "random":
-      // Stay in random state while keys are held
-      // Only transition to reorganizing when keys are released (handled in keyReleased)
+      // Stay in disorganizing state while keys are held (don't transition to random early)
       break;
       
     case "reorganizing":
-      if (timeInState >= reorganizeDuration) {
+      // Check if keys are held during reorganization - go to disorganizing state
+      if (keysPressed.size > 0) {
+        // Check if any key has been held long enough to trigger disorganization
+        let shouldGoDisorganizing = false;
+        for (let key of keysPressed) {
+          if (keyPressStartTimes[key] && (currentTimeMs - keyPressStartTimes[key] > holdThreshold)) {
+            shouldGoDisorganizing = true;
+            break;
+          }
+        }
+        
+        if (shouldGoDisorganizing) {
+          // Store current pattern as original before disorganizing
+          originalM = m;
+          originalN = n;
+          particleState = "disorganizing";
+          stateStartTime = currentTimeMs;
+        }
+      } else if (timeInState >= reorganizeDuration) {
         particleState = "organized";
         stateStartTime = currentTimeMs;
       }
       break;
+      
+    case "organized":
+      // Check if keys are held - go to disorganizing state
+      if (keysPressed.size > 0) {
+        // Check if any key has been held long enough to trigger disorganization
+        let shouldGoDisorganizing = false;
+        for (let key of keysPressed) {
+          if (keyPressStartTimes[key] && (currentTimeMs - keyPressStartTimes[key] > holdThreshold)) {
+            shouldGoDisorganizing = true;
+            break;
+          }
+        }
+        
+        if (shouldGoDisorganizing) {
+          // Store current pattern as original before disorganizing
+          originalM = m;
+          originalN = n;
+          particleState = "disorganizing";
+          stateStartTime = currentTimeMs;
+        }
+      }
+      break;
+      
+    case "slideshow":
+      // Handle slideshow progression
+      handleSlideshowState(currentTimeMs);
+      break;
+      
+    case "random":
+      // Check if keys have been held long enough total to trigger slideshow
+      if (keysPressed.size > 0) {
+        let shouldTriggerSlideshow = false;
+        let triggerKey = null;
+        for (let key of keysPressed) {
+          if (keyPressStartTimes[key] && 
+              (currentTimeMs - keyPressStartTimes[key] >= disorganizeDuration) &&
+              !keysSlideshowTriggered.has(key)) {
+            shouldTriggerSlideshow = true;
+            triggerKey = key;
+            break;
+          }
+        }
+        
+        if (shouldTriggerSlideshow) {
+          // Mark this key as having triggered a slideshow
+          keysSlideshowTriggered.add(triggerKey);
+          
+          // Start slideshow mode
+          slideshowState = "fading_out";
+          slideshowStartTime = currentTimeMs;
+          currentSentenceIndex = 0;
+          // Get the first pressed key for the slideshow
+          currentSlideshowKey = triggerKey;
+          // Turn off all MIDI notes
+          for (let key of keysPressed) {
+            sendMIDINoteOff(key);
+          }
+          particleState = "slideshow";
+          stateStartTime = currentTimeMs;
+        }
+      }
+      // Stay in random state while keys are held
+      // Only transition to reorganizing when keys are released (handled in keyReleased)
+      break;
   }
   
-  if (changePattern) {
-    startPatternChange();
+  // Only draw particles if not in the middle of showing slideshow text
+  if (slideshowState !== "showing") {
+    for (let i=0; i<particles.length; i++) {
+      particles[i].update();
+      particles[i].display();
+    }
+  } else {
+    // Still update particles during slideshow to maintain state, but don't display
+    for (let i=0; i<particles.length; i++) {
+      particles[i].update();
+    }
+  }
+}
+
+function handleSlideshowState(currentTimeMs) {
+  let timeInSlideshow = currentTimeMs - slideshowStartTime;
+  
+  switch(slideshowState) {
+    case "fading_out":
+      // Fade out particles
+      let fadeOutProgress = timeInSlideshow / particleFadeDuration;
+      particleOpacity = max(0, 255 * (1 - fadeOutProgress));
+      
+      if (timeInSlideshow >= particleFadeDuration) {
+        slideshowState = "showing";
+        slideshowStartTime = currentTimeMs;
+        currentSentenceIndex = 0;
+      }
+      break;
+      
+    case "showing":
+      // Show sentences one by one
+      let sentenceProgress = timeInSlideshow / sentenceDuration;
+      currentSentenceIndex = floor(sentenceProgress);
+      
+      // Check if slideshow is complete
+      if (timeInSlideshow >= slideshowDuration) {
+        slideshowState = "fading_in";
+        slideshowStartTime = currentTimeMs;
+      }
+      break;
+      
+    case "fading_in":
+      // Fade in particles
+      let fadeInProgress = timeInSlideshow / particleFadeDuration;
+      particleOpacity = min(255, 255 * fadeInProgress);
+      
+      if (timeInSlideshow >= particleFadeDuration) {
+        // Return to organized state
+        slideshowState = "none";
+        particleState = "organized";
+        stateStartTime = currentTimeMs;
+        particleOpacity = 255;
+        currentSlideshowKey = null;
+      }
+      break;
   }
   
-  for (let i=0; i<particles.length; i++) {
-    particles[i].update();
-    particles[i].display();
+  // Render slideshow if we're showing text
+  if (slideshowState === "showing") {
+    renderSlideshow();
+  }
+}
+
+function renderSlideshow() {
+  // Black background
+  background(0);
+  
+  // Get current sentence
+  if (currentSlideshowKey && slideshowTexts[currentSlideshowKey]) {
+    let sentences = slideshowTexts[currentSlideshowKey];
+    let sentenceIndex = min(currentSentenceIndex, sentences.length - 1);
+    let currentSentence = sentences[sentenceIndex];
+    
+    // Calculate fade for text
+    let timeInSlideshow = millis() - slideshowStartTime;
+    let timeInCurrentSentence = timeInSlideshow % sentenceDuration;
+    let textAlpha = 255;
+    
+    // Fade in/out for each sentence
+    if (timeInCurrentSentence < fadeInDuration) {
+      textAlpha = map(timeInCurrentSentence, 0, fadeInDuration, 0, 255);
+    } else if (timeInCurrentSentence > sentenceDuration - fadeOutDuration) {
+      textAlpha = map(timeInCurrentSentence, sentenceDuration - fadeOutDuration, sentenceDuration, 255, 0);
+    }
+    
+    // Draw text
+    fill(255, textAlpha);
+    textAlign(CENTER, CENTER);
+    textSize(24);
+    text(currentSentence, width/2, height/2);
   }
 }
 
@@ -158,16 +393,30 @@ function startPatternChange() {
   // Start the disorganization phase
   particleState = "disorganizing";
   stateStartTime = millis();
-  changePattern = false;
+}
+
+function generateNewPattern() {
+  // Generate new pattern values immediately
+  let newM = floor(random(minMN, maxMN));
+  let newN = floor(random(minMN, maxMN));
   
-  // Don't immediately give particles chaotic velocities
-  // Let them gradually build up chaos in the update loop
+  if (newM === newN) {
+    newM = floor(random(minMN, maxMN));
+  }
+  
+  // Apply the new pattern immediately
+  m = newM;
+  n = newN;
+  
+  // Start quick reorganization
+  particleState = "reorganizing";
+  stateStartTime = millis();
 }
 
 function mousePressed() {
   // Only allow pattern change if currently organized
   if (particleState === "organized") {
-    changePattern = true;
+    generateNewPattern();
   }
 }
 
@@ -234,18 +483,19 @@ function keyPressed() {
     // Highlight the corresponding SVG
     highlightSVG(key);
     
-    // Trigger pattern reorganization on any wasd key press
-    if (particleState === "organized") {
-      changePattern = true;
-    }
-    
     // Add key to pressed set if not already there
     if (!keysPressed.has(key)) {
       keysPressed.add(key);
+      keyPressStartTimes[key] = millis(); // Record the start time of the key press
       // Send MIDI note on for newly pressed key
       sendMIDINoteOn(key);
       // Play sound for this newly pressed key
       playNewSounds([key]);
+      
+      // Trigger immediate pattern change on any new key press (except during slideshow)
+      if (particleState === "organized" || particleState === "reorganizing") {
+        generateNewPattern();
+      }
     }
   }
 }
@@ -264,12 +514,23 @@ function keyReleased() {
     // Remove key from pressed set
     keysPressed.delete(key);
     
+    // Clean up timing tracking
+    delete keyPressStartTimes[key];
+    
+    // Clear slideshow tracking for this key
+    keysSlideshowTriggered.delete(key);
+    
     // Reset combination tracking when keys are released
     if (keysPressed.size === 0) {
       currentCombination = null;
       
+      // If we're in slideshow state and no keys are held, end slideshow
+      if (particleState === "slideshow") {
+        slideshowState = "fading_in";
+        slideshowStartTime = millis();
+      }
       // If we're in random state and no keys are held, start reorganizing
-      if (particleState === "random") {
+      else if (particleState === "random") {
         particleState = "reorganizing";
         stateStartTime = millis();
         // Set the new pattern values
