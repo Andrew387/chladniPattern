@@ -1,0 +1,75 @@
+html, body {
+    margin: 0;
+    padding: 0;
+    background-color: black;
+  }
+  canvas {
+    display: block;
+  }
+
+/* Control Interface Styles */
+.control-interface {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+}
+
+.control-circle {
+  width: 150px;
+  height: 150px;
+  background-color: black;
+  border-radius: 50%;
+  position: relative;
+  border: 3px solid white;
+  box-shadow: 0 0 20px rgba(255, 255, 255, 0.3);
+}
+
+.svg-container {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+  opacity: 0.5;
+}
+
+.svg-container.active {
+  opacity: 1;
+  filter: drop-shadow(0 0 10px white);
+}
+
+.svg-container svg {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Position each SVG according to WASD layout */
+.eclipse-container {
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.moon-container {
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.orbit-container {
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.sun-container {
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+  
