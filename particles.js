@@ -46,15 +46,28 @@ class Particle {
     update() {
       this.edges();
       
-      // Behavior depends on current particle state
-      if (particleState === "visible" || particleState === "fading_in" || particleState === "fading_out") {
-        // Normal pattern-seeking behavior when particles are visible or transitioning
+      // Behavior depends on current particle state and pattern organization
+      if (patternOrganized && (particleState === "organizing" || particleState === "visible" || particleState === "fading_out")) {
+        // Pattern-seeking behavior when organized
         this.acceleration.add(this.seek());
         this.velocity.add(this.acceleration);
         this.velocity.limit(this.maxSpeed);
-      } else {
-        // When hidden, particles slowly settle and stop moving
-        this.velocity.mult(0.98); // Gradually slow down
+      } else if (particleState === "background" || !patternOrganized) {
+        // Random movement behavior when in background or not organized
+        // Add some random movement to keep particles moving
+        let randomForce = p5.Vector.random2D();
+        randomForce.mult(0.02); // Small random force
+        this.acceleration.add(randomForce);
+        
+        // Add slight drift towards center to prevent particles from clustering at edges
+        let center = createVector(width/2, height/2);
+        let toCenter = p5.Vector.sub(center, this.position);
+        toCenter.normalize();
+        toCenter.mult(0.001); // Very weak centering force
+        this.acceleration.add(toCenter);
+        
+        this.velocity.add(this.acceleration);
+        this.velocity.limit(this.maxSpeed * 0.5); // Slower movement in background
       }
       
       this.position.add(this.velocity);

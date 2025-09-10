@@ -8,11 +8,11 @@ https://www.pattvira.com/
 ----------------------------------------
 */
 
-let particles = []; let num = 8000;
+let particles = []; let num = 10000;
 let m = 5; let n = 4; let threshold = 0.05;
 let minMN = 1; let maxMN = 6;
 let margin = 50; let w1, w2, h1, h2;
-let scl = 1;
+let scl = 1.2;
 
 // ===== TIMING CONTROL VARIABLES =====
 // These control the duration of each phase (in milliseconds)
@@ -20,77 +20,134 @@ let disorganizeDuration = 2000;    // How long particles disorganize (chaotic mo
 let randomDuration = 600;         // How long particles move randomly  
 let reorganizeDuration = 150;     // How long particles take to settle into pattern (reduced for quicker changes)
 
-// ===== SLIDESHOW SYSTEM =====
-let slideshowDuration = 44000;    // Total duration for one complete cycle (12 seconds - 3 seconds per key)
-let sentenceDuration = 1000;      // Duration each sentence displays (1 second)
-let fadeInDuration = 300;         // Fade in duration for sentences
-let fadeOutDuration = 300;        // Fade out duration for sentences
-let particleFadeDuration = 2000;  // How long particles take to fade out/in (much slower, more gradual)
-let particleTimeout = 2000;       // Time to wait before returning to slideshow (2 seconds)
-
-// Slideshow state - NOW RUNS CONTINUOUSLY BY DEFAULT
-let slideshowState = "showing";   // "fading_out", "showing", "fading_in", "particles"
-let slideshowStartTime = 0;
-let currentSentenceIndex = 0;
-let currentSlideshowKey = 'w';    // Start with first key
-let particleOpacity = 0;          // Start with particles hidden
-let lastKeyPressTime = 0;         // Track when keys were last pressed
-let slideshowPauseTime = 0;       // Track where slideshow was paused
-let slideshowKeys = ['w', 'a', 's', 'd']; // Order of slideshow progression
-let currentKeyIndex = 0;          // Which key's slideshow we're currently showing
-
-// Text content for each key - Watch building process
-const slideshowTexts = {
-  'w': [
-    "Video 1 of chapter 1",
-    "Video 2 of chapter 1", 
-    "Video 3 of chapter 1",
-    "Video 4 of chapter 1",
-  ],
-  'a': [
-    "Video 1 of chapter 2",
-    "Video 2 of chapter 2",
-    "Video 3 of chapter 2",
-    "Video 4 of chapter 2",
-  ],
-  's': [
-    "Video 1 of chapter 3",
-    "Video 2 of chapter 3",
-    "Video 3 of chapter 3",
-    "Video 4 of chapter 3",
-  ],
-  'd': [
-    "Video 1 of chapter 4",
-    "Video 2 of chapter 4",
-    "Video 3 of chapter 4",
-    "Video 4 of chapter 4",
-  ]
+// ===== RAPID INTERACTION SYSTEM =====
+// Configuration for repeated interaction detection
+const RAPID_INTERACTION_CONFIG = {
+  requiredPresses: 3,              // Number of presses needed
+  timeWindow: 500,                 // Time window in milliseconds
+  maxHistorySize: 10               // Maximum size of interaction history to prevent memory leaks
 };
 
+// Rapid interaction tracking
+let interactionHistory = [];       // Array to store timestamps of key presses
+let rapidInteractionTriggered = false; // Flag to prevent multiple triggers
+
+/**
+ * Adds a new interaction timestamp to the history
+ * @param {number} timestamp - The time in milliseconds when the interaction occurred
+ */
+function addInteraction(timestamp) {
+  interactionHistory.push(timestamp);
+  
+  // Clean up old interactions outside the time window
+  cleanupInteractionHistory(timestamp);
+  
+  // Limit history size to prevent memory leaks
+  if (interactionHistory.length > RAPID_INTERACTION_CONFIG.maxHistorySize) {
+    interactionHistory = interactionHistory.slice(-RAPID_INTERACTION_CONFIG.maxHistorySize);
+  }
+}
+
+/**
+ * Removes interactions that are outside the current time window
+ * @param {number} currentTime - The current timestamp in milliseconds
+ */
+function cleanupInteractionHistory(currentTime) {
+  const cutoffTime = currentTime - RAPID_INTERACTION_CONFIG.timeWindow;
+  interactionHistory = interactionHistory.filter(timestamp => timestamp > cutoffTime);
+}
+
+/**
+ * Checks if rapid interaction conditions are met
+ * @param {number} currentTime - The current timestamp in milliseconds
+ * @returns {boolean} True if rapid interaction is detected
+ */
+function checkRapidInteraction(currentTime) {
+  cleanupInteractionHistory(currentTime);
+  
+  if (interactionHistory.length >= RAPID_INTERACTION_CONFIG.requiredPresses) {
+    const oldestRelevantTime = interactionHistory[interactionHistory.length - RAPID_INTERACTION_CONFIG.requiredPresses];
+    const timeSpan = currentTime - oldestRelevantTime;
+    
+    console.log(`[RAPID] Checking rapid interaction: ${RAPID_INTERACTION_CONFIG.requiredPresses} presses in ${timeSpan}ms (threshold: ${RAPID_INTERACTION_CONFIG.timeWindow}ms)`);
+    
+    if (timeSpan <= RAPID_INTERACTION_CONFIG.timeWindow) {
+      console.log(`[RAPID] Rapid interaction detected! ${RAPID_INTERACTION_CONFIG.requiredPresses} presses in ${timeSpan}ms`);
+      return true;
+    }
+  }
+  
+  return false;
+}
+
+/**
+ * Resets the rapid interaction system
+ */
+function resetRapidInteraction() {
+  rapidInteractionTriggered = false;
+  interactionHistory = [];
+  console.log(`[RAPID] Rapid interaction system reset`);
+}
+
+// ===== VIDEO SYSTEM =====
+let particleFadeDuration = 2000;  // How long particles take to fade out/in (much slower, more gradual)
+let particleTimeout = 2000;       // Time to wait before returning to video (2 seconds)
+let videoFadeDuration = 1000;     // How long video takes to fade in/out
+
+// Video sequence data - all videos in order
+const videoSequence = [
+  // Chapter 1
+  'Chapter_01/Chapter_01_P103.mp4',
+  'Chapter_01/Chapter_01_P104.mp4', 
+  'Chapter_01/Chapter_01_P120.mp4',
+  'Chapter_01/Chapter_01_P280.mp4',
+  // Chapter 2
+  'Chapter_02/Chapter_02_P205.mp4',
+  'Chapter_02/Chapter_02_P215.mp4',
+  'Chapter_02/Chapter_02_P220.mp4', 
+  'Chapter_02/Chapter_02_P232.mp4',
+  // Chapter 3
+  'Chapter_03/Chapter_03_P225.mp4',
+  'Chapter_03/Chapter_03_P230.mp4',
+  'Chapter_03/Chapter_03_P240.mp4',
+  'Chapter_03/Chapter_03_P270.mp4',
+  // Chapter 4
+  'Chapter_04/Chapter_04_P170.mp4',
+  'Chapter_04/Chapter_04_P237.mp4',
+  'Chapter_04/Chapter_04_P238.mp4',
+  'Chapter_04/Chapter_04_P239.mp4'
+];
+
+// Video state
+let videoElement = null;          // Reference to the video element
+let p5VideoElement = null;        // p5.js MediaElement wrapper
+let currentVideoIndex = 0;        // Index of current video in sequence
+let videoOpacity = 1;             // Current video opacity (smoothly interpolated)
+let targetVideoOpacity = 1;       // Target video opacity for smooth transitions
+let videoStarted = false;         // Track if video has been started by user interaction
+let particleOpacity = 80;         // Current particle opacity (smoothly interpolated)
+let targetParticleOpacity = 80;   // Target particle opacity for smooth transitions
+let lastKeyPressTime = 0;         // Track when keys were last pressed
+let videoPausedTime = 0;          // Track video position when paused
+
+// Video display settings - these will be calculated to maintain aspect ratio
+let videoDisplayWidth = 400;      // Calculated width of video in canvas (50% of 800)
+let videoDisplayHeight = 250;     // Calculated height of video in canvas (50% of 500)
+
 // State management
-let particleState = "hidden";     // "hidden", "fading_in", "visible", "fading_out"
+let particleState = "background"; // "background", "organizing", "visible", "fading_out"
 let stateStartTime = 0;           // When current state began
 let targetM = m;                  // Target pattern values
 let targetN = n;
 let originalM = m;                // Original pattern values before disorganization
 let originalN = n;
+let patternOrganized = false;     // Track if particles are currently in organized pattern
 
 // Key press timing
 let keyPressStartTimes = {};      // Track when each key was first pressed
 
-// ===== SOUND SYSTEM =====
-let sounds = {};
+// ===== INTERACTION TRACKING =====
 let keysPressed = new Set(); // Track which keys are currently pressed
-let autoTriggeredKeys = new Set(); // Track automatically triggered keys for minor chords
-let currentCombination = null; // Track current playing combination
-
-// Sound mappings for wasd keys
-const soundMap = {
-  'w': 'C',
-  'a': 'E', 
-  's': 'G',
-  'd': 'E_top'
-};
 
 // ===== MIDI SYSTEM =====
 let midiAccess = null;
@@ -107,72 +164,18 @@ const midiNoteMap = {
 // MIDI channels to send each key to (all keys trigger all channels)
 const midiChannels = [1, 2]; // Add more channels as needed for more instruments
 
-// Combination mappings - when multiple keys are pressed
-const combinationMap = {
-  'C+E': ['w', 'a'],
-  'C+G': ['w', 's'], 
-  'E_top+C': ['w', 'd'],
-  'G+E': ['a', 's'],
-  'E+E_top': ['a', 'd'],
-  'E_top+G': ['d', 's']
-};
+// Valid WASD keys for interaction
+const validKeys = ['w', 'a', 's', 'd'];
 
-// ===== MINOR CHORD AUTO-COMPLETION SYSTEM =====
-// When exactly two keys are pressed simultaneously, this system automatically 
-// triggers a third key to complete a minor chord. The third note is also 
-// adjusted via MIDI to create proper minor chord intervals.
-//
-// How it works:
-// 1. User presses two keys (e.g., W + A for C + E)
-// 2. System automatically triggers the third key (S for G)
-// 3. The middle note (E) is flattened to Eb via MIDI (64 -> 63)
-// 4. Result: C minor chord (C + Eb + G)
-//
-// Minor chord auto-completion mappings
-const minorChordCompletions = {
-  // C minor chord (C-Eb-G): C + G -> auto-trigger Eb (we'll use E flat, approximated as D# which we'll map to a new key)
-  // For now, using existing notes to create the closest minor chord approximations:
-  
-  // C + E -> auto-trigger something to make it minor (we could add Bb or use G)
-  'w,a': 's', // C + E -> auto-trigger G (creates C major, but we'll modify the E to Eb in MIDI)
-  
-  // C + G -> auto-trigger Eb (we'll use a modified E)  
-  'w,s': 'a', // C + G -> auto-trigger E (we'll flatten it to Eb in MIDI)
-  
-  // E + G -> auto-trigger C
-  'a,s': 'w', // E + G -> auto-trigger C (creates Em chord when E is root)
-  
-  // For other combinations, we'll create logical minor chord completions
-  'w,d': 'a', // C + E_top -> auto-trigger E (octave spacing)
-  'a,d': 's', // E + E_top -> auto-trigger G 
-  's,d': 'a'  // G + E_top -> auto-trigger E
-};
 
-// MIDI note adjustments for minor chords (flatten the third)
-const minorChordAdjustments = {
-  'w,a': { 'a': 63 }, // When C+E, flatten E to Eb (64 -> 63)
-  'w,s': { 'a': 63 }, // When C+G+auto-E, flatten the auto-triggered E to Eb
-  'a,s': { 'a': 63 }, // When E+G, flatten E to Eb for Em chord
-  'w,d': { 'a': 63 }, // When C+E_top, flatten auto-triggered E to Eb
-  'a,d': { 'a': 63 }, // When E+E_top, flatten E to Eb
-  's,d': { 'a': 63 }  // When G+E_top, flatten auto-triggered E to Eb
-};
 
 function preload() {
-  // Load all individual sounds
-  for (let key in soundMap) {
-    let soundName = soundMap[key];
-    sounds[soundName] = loadSound(`SoundsChopard/${soundName}.wav`);
-  }
-  
-  // Load all combination sounds
-  for (let combo in combinationMap) {
-    sounds[combo] = loadSound(`SoundsChopard/${combo}.wav`);
-  }
+  // Audio files removed - using video sound instead
+  // MIDI functionality remains active
 }
 
 function setup() {
-  createCanvas(600, 600);
+  createCanvas(900, 350);
   w1 = margin; w2 = width - margin;
   h1 = margin; h2 = height - margin;
   for (let i=0; i<num; i++) {
@@ -182,9 +185,51 @@ function setup() {
   // Initialize MIDI
   initializeMIDI();
   
-  // Start the slideshow immediately
-  slideshowStartTime = millis();
-  slideshowState = "showing";
+  // Get reference to video element and create p5 wrapper
+  videoElement = document.getElementById('slideshow-video');
+  if (videoElement) {
+    console.log(`[DEBUG] Video element found: ${videoElement.src}`);
+    console.log(`[DEBUG] Video readyState: ${videoElement.readyState}`);
+    
+    // Create p5.js MediaElement wrapper for better compatibility
+    try {
+      // Start with the first video in the sequence
+      p5VideoElement = createVideo(videoSequence[currentVideoIndex]);
+      p5VideoElement.hide(); // Hide the default video element
+      p5VideoElement.volume(0.7); // Set video volume to 70%
+      
+      // Add event listener for when video ends to automatically play next video
+      p5VideoElement.onended(nextVideo);
+      
+      console.log(`[DEBUG] p5.js video element created successfully with: ${videoSequence[currentVideoIndex]}`);
+    } catch (error) {
+      console.error(`[DEBUG] Error creating p5 video element:`, error);
+    }
+    
+    videoElement.addEventListener('loadeddata', () => {
+      console.log(`[DEBUG] Video loadeddata event: readyState=${videoElement.readyState}`);
+    });
+    
+    videoElement.addEventListener('canplay', () => {
+      console.log(`[DEBUG] Video canplay event: readyState=${videoElement.readyState}`);
+    });
+    
+    videoElement.addEventListener('error', (e) => {
+      console.error(`[DEBUG] Video error:`, e);
+    });
+    
+    // Add event listener for when HTML video ends
+    videoElement.addEventListener('ended', nextVideo);
+    
+    // Set the initial video source
+    videoElement.src = videoSequence[currentVideoIndex];
+    
+    // Don't auto-play the video immediately due to browser autoplay policies
+    // Instead, we'll handle the first play on user interaction
+    console.log(`[DEBUG] Video setup complete - will start on first user interaction`);
+  } else {
+    console.error(`[DEBUG] Video element not found!`);
+  }
 }
 
 function draw() {
@@ -194,156 +239,403 @@ function draw() {
   let currentTimeMs = millis();
   let timeInState = currentTimeMs - stateStartTime;
   
-  // Check if we should return to slideshow after 2 seconds of no key presses
+  // Only log every 60 frames to avoid spam
+  if (frameCount % 60 === 0) {
+    console.log(`[DEBUG] Frame: particleState=${particleState}, keysPressed=${keysPressed.size}, timeInState=${timeInState}, videoOpacity=${videoOpacity.toFixed(3)}, targetVideoOpacity=${targetVideoOpacity.toFixed(3)}, particleOpacity=${particleOpacity.toFixed(1)}, targetParticleOpacity=${targetParticleOpacity.toFixed(1)}`);
+  }
+  
+  // Check for key hold longer than 2 seconds to trigger video fade out
+  let keyHeldFor2Seconds = false;
+  if (keysPressed.size > 0) {
+    for (let key of keysPressed) {
+      if (keyPressStartTimes[key] && (currentTimeMs - keyPressStartTimes[key] >= 2000)) {
+        keyHeldFor2Seconds = true;
+        break;
+      }
+    }
+  }
+  
+  // If a key is held for 2+ seconds and we're not already in visible state, transition to visible
+  if (keyHeldFor2Seconds && particleState !== "visible") {
+    console.log(`[DEBUG] Key held for 2+ seconds: Transitioning to visible state with video fade out`);
+    pauseVideo();
+    particleState = "visible";
+    stateStartTime = currentTimeMs;
+    generateNewPattern();
+  }
+  
+  // Check if we should return to background after 2 seconds of no key presses
   if (keysPressed.size === 0 && lastKeyPressTime > 0 && 
       (currentTimeMs - lastKeyPressTime >= particleTimeout) && 
       particleState === "visible") {
-    // Start fading out particles to return to slideshow
+    console.log(`[DEBUG] Timeout triggered: Starting fade out to background. lastKeyPressTime=${lastKeyPressTime}, currentTime=${currentTimeMs}, timeSince=${currentTimeMs - lastKeyPressTime}`);
+    // Start fading out particles to return to background state
     particleState = "fading_out";
     stateStartTime = currentTimeMs;
     lastKeyPressTime = 0; // Reset the timer
   }
   
+  // Handle state-specific logic and set target opacities for smooth transitions
   switch(particleState) {
-    case "hidden":
-      // Particles are hidden, show continuous slideshow
-      handleContinuousSlideshow(currentTimeMs);
+    case "background":
+      // Particles are visible in background with random movement, video is playing
+      targetParticleOpacity = 80; // Increased opacity for better visibility of background particles
+      targetVideoOpacity = 1; // Full video opacity
+      patternOrganized = false; // Particles are in random state
       break;
       
-    case "fading_in":
-      // Fade in particles while pausing slideshow
-      let fadeInProgress = timeInState / particleFadeDuration;
-      // Apply easing for smoother transition (ease-out)
-      fadeInProgress = 1 - Math.pow(1 - fadeInProgress, 3);
-      particleOpacity = min(255, 255 * fadeInProgress);
-      
-      if (timeInState >= particleFadeDuration) {
-        particleState = "visible";
-        stateStartTime = currentTimeMs;
-        particleOpacity = 255; // Ensure full opacity
-      }
-      
-      // Draw fading particles
-      for (let i=0; i<particles.length; i++) {
-        particles[i].update();
-        particles[i].display();
-      }
+    case "organizing":
+      // Particles are organizing into pattern while video continues playing
+      targetParticleOpacity = 150; // Medium opacity while organizing
+      targetVideoOpacity = 0.8; // Slightly dimmed video
+      patternOrganized = true; // Particles seek pattern
       break;
       
     case "visible":
-      // Particles are visible, slideshow is paused
+      // Particles are fully visible, video is paused and hidden (rapid interaction mode)
+      targetParticleOpacity = 255; // Full opacity
+      targetVideoOpacity = 0; // Hidden video
+      patternOrganized = true; // Particles seek pattern
+      
       // Update last key press time if keys are still being pressed
       if (keysPressed.size > 0) {
         lastKeyPressTime = currentTimeMs;
-      }
-      
-      // Draw particles
-      for (let i=0; i<particles.length; i++) {
-        particles[i].update();
-        particles[i].display();
+        console.log(`[DEBUG] Keys still pressed, updating lastKeyPressTime to ${lastKeyPressTime}`);
       }
       break;
       
     case "fading_out":
-      // Fade out particles to return to slideshow
-      let fadeOutProgress = timeInState / particleFadeDuration;
-      // Apply easing for smoother transition (ease-in)
-      fadeOutProgress = Math.pow(fadeOutProgress, 3);
-      particleOpacity = max(0, 255 * (1 - fadeOutProgress));
-      
+      // Fade out particles to return to background state
       if (timeInState >= particleFadeDuration) {
-        particleState = "hidden";
+        console.log(`[DEBUG] Fade out complete - switching to background state and resuming video`);
+        particleState = "background";
         stateStartTime = currentTimeMs;
-        particleOpacity = 0;
+        targetParticleOpacity = 80;
+        targetVideoOpacity = 1;
+        patternOrganized = false; // Return to random movement
         
-        // Resume slideshow from where it was paused
-        resumeSlideshow(currentTimeMs);
+        // Reset rapid interaction system when returning to background
+        resetRapidInteraction();
+        
+        // Resume video if it was paused
+        resumeVideo();
+      } else {
+        // Calculate fade progress (clamped between 0 and 1)
+        let fadeOutProgress = min(1.0, timeInState / particleFadeDuration);
+        // Apply easing for smoother transition (ease-in)
+        fadeOutProgress = Math.pow(fadeOutProgress, 3);
+        targetParticleOpacity = max(80, 255 * (1 - fadeOutProgress)); // Fade to background opacity (80)
+        
+        // Set target video opacity for smooth fade in while particles fade out
+        targetVideoOpacity = min(1, fadeOutProgress);
+        
+        console.log(`[DEBUG] Fading out: progress=${fadeOutProgress.toFixed(3)}, targetParticleOpacity=${targetParticleOpacity.toFixed(1)}, targetVideoOpacity=${targetVideoOpacity.toFixed(3)}`);
       }
+      break;
+  }
+  
+  // Apply smooth transitions to both particle and video opacity
+  let particleLerpSpeed = 0.08; // Adjust this for faster/slower particle transitions
+  let videoLerpSpeed = 0.06; // Slightly slower video transitions for smoother effect
+  
+  let oldParticleOpacity = particleOpacity;
+  let oldVideoOpacity = videoOpacity;
+  
+  particleOpacity = lerp(particleOpacity, targetParticleOpacity, particleLerpSpeed);
+  videoOpacity = lerp(videoOpacity, targetVideoOpacity, videoLerpSpeed);
+  
+  // Debug log when there's a significant opacity transition happening
+  if ((abs(particleOpacity - targetParticleOpacity) > 5 || abs(videoOpacity - targetVideoOpacity) > 0.05) && frameCount % 30 === 0) {
+    console.log(`[OPACITY] Transitions: particle=${particleOpacity.toFixed(1)}->${targetParticleOpacity.toFixed(1)}, video=${videoOpacity.toFixed(3)}->${targetVideoOpacity.toFixed(3)}`);
+  }
+  
+  // Draw particles FIRST (behind video)
+  for (let i=0; i<particles.length; i++) {
+    particles[i].update();
+    particles[i].display();
+  }
+  
+  // Draw video AFTER particles (in front of particles) if it should be visible
+  if (videoOpacity > 0) {
+    drawVideoToCanvas();
+  }
+  
+  // Rapid interaction debug visualizer removed
+}
+
+function calculateVideoDisplaySize(videoElement) {
+  let videoNaturalWidth, videoNaturalHeight;
+  
+  // Get the natural dimensions of the video
+  if (p5VideoElement && p5VideoElement.width && p5VideoElement.height) {
+    videoNaturalWidth = p5VideoElement.width;
+    videoNaturalHeight = p5VideoElement.height;
+  } else if (videoElement && videoElement.videoWidth && videoElement.videoHeight) {
+    videoNaturalWidth = videoElement.videoWidth;
+    videoNaturalHeight = videoElement.videoHeight;
+  } else {
+    // Fallback to default dimensions if we can't get natural size
+    return { width: 400, height: 250 };
+  }
+  
+  // Calculate the aspect ratio
+  let videoAspectRatio = videoNaturalWidth / videoNaturalHeight;
+  let canvasAspectRatio = width / height;
+  
+  let displayWidth, displayHeight;
+  
+  // Scale the video to fit within the canvas while maintaining aspect ratio
+  if (videoAspectRatio > canvasAspectRatio) {
+    // Video is wider than canvas - fit to width
+    displayWidth = width * 0.5; // Use 50% of canvas width for smaller video
+    displayHeight = displayWidth / videoAspectRatio;
+  } else {
+    // Video is taller than canvas - fit to height
+    displayHeight = height * 0.5; // Use 50% of canvas height for smaller video
+    displayWidth = displayHeight * videoAspectRatio;
+  }
+  
+  return { width: displayWidth, height: displayHeight };
+}
+
+function drawVideoToCanvas() {
+  // Try to use p5 video element first, fallback to HTML video element
+  let videoToDraw = p5VideoElement || videoElement;
+  
+  if (videoToDraw) {
+    // Check readiness differently for p5 vs HTML video elements
+    let isReady = false;
+    if (p5VideoElement) {
+      // For p5 MediaElement, we can try to draw it directly
+      isReady = true;
+    } else if (videoElement && videoElement.readyState >= 2) {
+      isReady = true;
+    }
+    
+    if (isReady) {
+      try {
+        push();
+        
+        // Apply video opacity by setting tint
+        tint(255, videoOpacity * 255);
+        
+        // Calculate proper video display size maintaining aspect ratio
+        let videoDimensions = calculateVideoDisplaySize(videoToDraw);
+        videoDisplayWidth = videoDimensions.width;
+        videoDisplayHeight = videoDimensions.height;
+        
+        // Calculate position to center the video in canvas
+        let x = (width - videoDisplayWidth) / 2;
+        let y = (height - videoDisplayHeight) / 2;
+        
+        // Draw video to canvas
+        image(videoToDraw, x, y, videoDisplayWidth, videoDisplayHeight);
+        
+        pop();
+        
+        // Only log video drawing occasionally to avoid spam
+        if (frameCount % 120 === 0) {
+          console.log(`[DEBUG] Drew video to canvas: opacity=${videoOpacity.toFixed(3)}, pos=(${x.toFixed(1)},${y.toFixed(1)}), size=(${videoDisplayWidth.toFixed(1)},${videoDisplayHeight.toFixed(1)}), using=${p5VideoElement ? 'p5Video' : 'htmlVideo'}`);
+        }
+      } catch (error) {
+        console.error(`[DEBUG] Error drawing video to canvas:`, error);
+        console.log(`[DEBUG] Video element type:`, typeof videoToDraw);
+        console.log(`[DEBUG] Video element:`, videoToDraw);
+      }
+    } else {
+      if (frameCount % 120 === 0) {
+        console.log(`[DEBUG] Video not ready for drawing: p5Video=${!!p5VideoElement}, htmlVideo readyState=${videoElement ? videoElement.readyState : 'null'}`);
+      }
+    }
+  } else {
+    if (frameCount % 120 === 0) {
+      console.log(`[DEBUG] No video element available for drawing`);
+    }
+  }
+}
+
+function pauseVideo() {
+  if (p5VideoElement) {
+    p5VideoElement.pause();
+    console.log(`[DEBUG] p5 Video paused`);
+  } else if (videoElement && !videoElement.paused) {
+    videoPausedTime = videoElement.currentTime;
+    videoElement.pause();
+    console.log(`[DEBUG] HTML Video paused at: ${videoPausedTime} seconds`);
+  } else {
+    console.log(`[DEBUG] pauseVideo called but video is already paused or null`);
+  }
+}
+
+function resumeVideo() {
+  if (p5VideoElement) {
+    p5VideoElement.play();
+    console.log(`[DEBUG] p5 Video resumed`);
+  } else if (videoElement && videoElement.paused) {
+    videoElement.currentTime = videoPausedTime;
+    videoElement.play().then(() => {
+      console.log(`[DEBUG] HTML Video resumed from: ${videoPausedTime} seconds`);
+    }).catch(err => {
+      console.error(`[DEBUG] Error resuming HTML video:`, err);
+    });
+  } else {
+    console.log(`[DEBUG] resumeVideo called but video is already playing or null`);
+  }
+}
+
+function nextVideo() {
+  // Move to next video in sequence
+  currentVideoIndex = (currentVideoIndex + 1) % videoSequence.length;
+  console.log(`[DEBUG] Moving to next video: ${videoSequence[currentVideoIndex]} (index ${currentVideoIndex})`);
+  
+  // Update p5 video element
+  if (p5VideoElement) {
+    // Remove the old video element
+    p5VideoElement.remove();
+    
+    // Create new video element with next video
+    p5VideoElement = createVideo(videoSequence[currentVideoIndex]);
+    p5VideoElement.hide();
+    p5VideoElement.volume(0.7); // Set video volume to 70%
+    p5VideoElement.onended(nextVideo);
+    
+    // If video was playing, start the new one
+    if (videoStarted) {
+      p5VideoElement.play();
+    }
+  }
+  
+  // Update HTML video element source as well
+  if (videoElement) {
+    videoElement.src = videoSequence[currentVideoIndex];
+    if (videoStarted) {
+      videoElement.play();
+    }
+  }
+}
+
+function previousVideo() {
+  // Move to previous video in sequence
+  currentVideoIndex = (currentVideoIndex - 1 + videoSequence.length) % videoSequence.length;
+  console.log(`[DEBUG] Moving to previous video: ${videoSequence[currentVideoIndex]} (index ${currentVideoIndex})`);
+  
+  // Update p5 video element
+  if (p5VideoElement) {
+    // Remove the old video element
+    p5VideoElement.remove();
+    
+    // Create new video element with previous video
+    p5VideoElement = createVideo(videoSequence[currentVideoIndex]);
+    p5VideoElement.hide();
+    p5VideoElement.volume(0.7); // Set video volume to 70%
+    p5VideoElement.onended(nextVideo);
+    
+    // If video was playing, start the new one
+    if (videoStarted) {
+      p5VideoElement.play();
+    }
+  }
+  
+  // Update HTML video element source as well
+  if (videoElement) {
+    videoElement.src = videoSequence[currentVideoIndex];
+    if (videoStarted) {
+      videoElement.play();
+    }
+  }
+}
+
+function startVideoOnFirstInteraction() {
+  if (!videoStarted) {
+    videoStarted = true;
+    
+    if (p5VideoElement) {
+      p5VideoElement.play();
+      console.log(`[DEBUG] p5 Video started on first user interaction: ${videoSequence[currentVideoIndex]}`);
+    } else if (videoElement) {
+      videoElement.play().then(() => {
+        console.log(`[DEBUG] HTML Video started on first user interaction: ${videoSequence[currentVideoIndex]}`);
+      }).catch(err => {
+        console.error(`[DEBUG] Error starting HTML video on first interaction:`, err);
+      });
+    }
+  }
+}
+
+/**
+ * Draws debug information for the rapid interaction system
+ */
+function drawRapidInteractionDebug() {
+  push();
+  
+  // Clean up history for accurate display
+  cleanupInteractionHistory(millis());
+  
+  // Draw background for debug info
+  fill(0, 150);
+  stroke(255);
+  strokeWeight(1);
+  rect(10, 10, 200, 80);
+  
+  // Title
+  fill(255);
+  textSize(14);
+  textAlign(LEFT, TOP);
+  text("Rapid Interaction Debug", 15, 20);
+  
+  // Current count
+  fill(255);
+  textSize(12);
+  text(`Interactions: ${interactionHistory.length}/${RAPID_INTERACTION_CONFIG.requiredPresses}`, 15, 40);
+  
+  // Time window visualization
+  const currentTime = millis();
+  const windowStart = currentTime - RAPID_INTERACTION_CONFIG.timeWindow;
+  
+  // Draw timeline
+  stroke(100);
+  strokeWeight(2);
+  line(15, 65, 190, 65);
+  
+  // Draw window indicator
+  stroke(255, 100);
+  strokeWeight(4);
+  line(160, 65, 190, 65);
+  
+  // Draw interaction points
+  if (interactionHistory.length > 0) {
+    interactionHistory.forEach((timestamp, index) => {
+      const relativeTime = timestamp - windowStart;
+      const x = map(relativeTime, 0, RAPID_INTERACTION_CONFIG.timeWindow, 15, 190);
       
-      // Draw fading particles
-      for (let i=0; i<particles.length; i++) {
-        particles[i].update();
-        particles[i].display();
+      fill(255, 200, 0);
+      noStroke();
+      circle(x, 65, 6);
+      
+      // Label recent interactions
+      if (index >= interactionHistory.length - 3) {
+        fill(255, 200, 0);
+        textSize(10);
+        textAlign(CENTER, BOTTOM);
+        text(`${index + 1}`, x, 60);
       }
-      break;
-  }
-}
-
-function handleContinuousSlideshow(currentTimeMs) {
-  let totalElapsedTime = currentTimeMs - slideshowStartTime;
-  
-  // Calculate total slide progression across all chapters
-  let totalSlideProgress = totalElapsedTime / sentenceDuration;
-  let totalSlideIndex = floor(totalSlideProgress);
-  
-  // Calculate total number of slides across all chapters
-  let totalSlides = 0;
-  for (let key of slideshowKeys) {
-    totalSlides += slideshowTexts[key].length;
+    });
   }
   
-  // Loop through all slides once, then restart from beginning
-  totalSlideIndex = totalSlideIndex % totalSlides;
-  
-  // Find which chapter and slide within that chapter
-  let slideCount = 0;
-  for (let i = 0; i < slideshowKeys.length; i++) {
-    let keySlideCount = slideshowTexts[slideshowKeys[i]].length;
-    if (totalSlideIndex < slideCount + keySlideCount) {
-      currentKeyIndex = i;
-      currentSlideshowKey = slideshowKeys[i];
-      currentSentenceIndex = totalSlideIndex - slideCount;
-      break;
-    }
-    slideCount += keySlideCount;
+  // Progress indicator
+  if (interactionHistory.length >= RAPID_INTERACTION_CONFIG.requiredPresses) {
+    fill(0, 255, 0);
+    textSize(11);
+    textAlign(LEFT, TOP);
+    text("READY TO TRIGGER!", 15, 75);
+  } else {
+    fill(255, 100);
+    textSize(11);
+    textAlign(LEFT, TOP);
+    text(`Need ${RAPID_INTERACTION_CONFIG.requiredPresses - interactionHistory.length} more`, 15, 75);
   }
   
-  // Render the slideshow
-  renderSlideshow();
-}
-
-function pauseSlideshow(currentTimeMs) {
-  // Calculate and store how much time has elapsed in the current slideshow
-  slideshowPauseTime = currentTimeMs - slideshowStartTime;
-  console.log("Slideshow paused at:", slideshowPauseTime, "ms");
-}
-
-function resumeSlideshow(currentTimeMs) {
-  // Resume slideshow from where it was paused
-  slideshowStartTime = currentTimeMs - slideshowPauseTime;
-  console.log("Slideshow resumed from:", slideshowPauseTime, "ms");
-}
-
-function renderSlideshow() {
-  // Black background
-  background(0);
-  
-  // Get current sentence
-  if (currentSlideshowKey && slideshowTexts[currentSlideshowKey]) {
-    let sentences = slideshowTexts[currentSlideshowKey];
-    let sentenceIndex = min(currentSentenceIndex, sentences.length - 1);
-    let currentSentence = sentences[sentenceIndex];
-    
-    // Calculate fade for text based on sentence timing
-    let totalElapsedTime = millis() - slideshowStartTime;
-    let keyDuration = slideshowDuration / slideshowKeys.length;
-    let timeInCurrentKey = totalElapsedTime % keyDuration;
-    let timeInCurrentSentence = timeInCurrentKey % sentenceDuration;
-    let textAlpha = 255;
-    
-    // Fade in/out for each sentence
-    if (timeInCurrentSentence < fadeInDuration) {
-      textAlpha = map(timeInCurrentSentence, 0, fadeInDuration, 0, 255);
-    } else if (timeInCurrentSentence > sentenceDuration - fadeOutDuration) {
-      textAlpha = map(timeInCurrentSentence, sentenceDuration - fadeOutDuration, sentenceDuration, 255, 0);
-    }
-    
-    // Draw text
-    fill(255, textAlpha);
-    textAlign(CENTER, CENTER);
-    textSize(24);
-    text(currentSentence, width/2, height/2);
-  }
+  pop();
 }
 
 function chladni (x, y) {
@@ -369,8 +661,8 @@ function generateNewPattern() {
 }
 
 function mousePressed() {
-  // Only allow pattern change if particles are visible
-  if (particleState === "visible") {
+  // Allow pattern change if particles are organizing or fully visible
+  if (particleState === "organizing" || particleState === "visible") {
     generateNewPattern();
   }
 }
@@ -392,136 +684,82 @@ function unhighlightSVG(key) {
   }
 }
 
-function findCurrentCombination() {
-  // Check if current pressed keys match any combination
-  for (let combo in combinationMap) {
-    let requiredKeys = combinationMap[combo];
-    if (requiredKeys.length === keysPressed.size) {
-      let matches = true;
-      for (let key of requiredKeys) {
-        if (!keysPressed.has(key)) {
-          matches = false;
-          break;
-        }
-      }
-      if (matches) {
-        return combo;
-      }
-    }
-  }
-  return null;
-}
-
-function checkForMinorChordCompletion(pressedKeys) {
-  // Only trigger auto-completion when exactly 2 keys are pressed
-  if (pressedKeys.size === 2) {
-    let keyArray = Array.from(pressedKeys).sort();
-    let keyCombo = keyArray.join(',');
-    
-    if (minorChordCompletions[keyCombo]) {
-      let thirdKey = minorChordCompletions[keyCombo];
-      
-      // Only auto-trigger if the third key isn't already pressed
-      if (!pressedKeys.has(thirdKey) && !autoTriggeredKeys.has(thirdKey)) {
-        autoTriggeredKeys.add(thirdKey);
-        
-        // Highlight the auto-triggered key
-        highlightSVG(thirdKey);
-        
-        // Send MIDI note on for auto-triggered key (with possible adjustment for minor chord)
-        sendMIDINoteOnWithAdjustment(thirdKey, keyCombo);
-        
-        // Play sound for auto-triggered key
-        if (soundMap[thirdKey] && sounds[soundMap[thirdKey]]) {
-          sounds[soundMap[thirdKey]].play();
-        }
-        
-        console.log(`Auto-triggered ${thirdKey} to complete minor chord for keys: ${keyArray.join('+')}`);
-        return thirdKey;
-      }
-    }
-  }
-  return null;
-}
-
-function clearAutoTriggeredKeys() {
-  // Clear all auto-triggered keys
-  for (let key of autoTriggeredKeys) {
-    unhighlightSVG(key);
-    sendMIDINoteOff(key);
-  }
-  autoTriggeredKeys.clear();
-}
-
-function playNewSounds(newKeys) {
-  // Play sounds only for newly pressed keys
-  for (let key of newKeys) {
-    if (soundMap[key] && sounds[soundMap[key]]) {
-      sounds[soundMap[key]].play();
-    }
-  }
-  
-  // Check if we have a new combination and play it
-  let combination = findCurrentCombination();
-  if (combination && sounds[combination] && combination !== currentCombination) {
-    currentCombination = combination;
-    sounds[combination].play();
-  } else if (!combination) {
-    currentCombination = null;
-  }
-}
+// Sound functions removed - using video audio instead
 
 function keyPressed() {
   let key = keyCode === 32 ? ' ' : String.fromCharCode(keyCode).toLowerCase();
   
-  // Only handle wasd keys
-  if (soundMap[key]) {
+  // Start video on first user interaction if it hasn't been started yet
+  if (!videoStarted) {
+    startVideoOnFirstInteraction();
+  }
+  
+  // Handle arrow keys for video navigation
+  if (keyCode === LEFT_ARROW) {
+    console.log(`[DEBUG] Left arrow pressed - switching to previous video`);
+    highlightSVG('ArrowLeft');
+    previousVideo();
+    return; // Don't process as WASD key
+  }
+  
+  if (keyCode === RIGHT_ARROW) {
+    console.log(`[DEBUG] Right arrow pressed - switching to next video`);
+    highlightSVG('ArrowRight');
+    nextVideo();
+    return; // Don't process as WASD key
+  }
+  
+  // Only handle wasd keys for pattern changes
+  if (validKeys.includes(key)) {
+    // Record this interaction for rapid interaction tracking
+    const currentTime = millis();
+    addInteraction(currentTime);
+    
     // Highlight the corresponding SVG
     highlightSVG(key);
     
     // Add key to pressed set if not already there
     if (!keysPressed.has(key)) {
-      // Clear any existing auto-triggered keys when a new key is pressed
-      clearAutoTriggeredKeys();
-      
       keysPressed.add(key);
       keyPressStartTimes[key] = millis(); // Record the start time of the key press
       lastKeyPressTime = millis(); // Update last key press time
       
-      // If this is the first key press and we're showing slideshow, pause it and start particles
-      if (keysPressed.size === 1 && particleState === "hidden") {
-        pauseSlideshow(millis());
-        particleState = "fading_in";
+      // Check for rapid interaction trigger
+      const shouldTriggerRapidInteraction = checkRapidInteraction(currentTime);
+      
+      // Handle different behaviors based on current state
+      if (particleState === "background" && shouldTriggerRapidInteraction && !rapidInteractionTriggered) {
+        // Rapid interaction: transition to full particle visibility
+        rapidInteractionTriggered = true;
+        console.log(`[DEBUG] Rapid interaction trigger activated: Starting transition to full particles`);
+        
+        pauseVideo();
+        particleState = "visible";
         stateStartTime = millis();
         generateNewPattern(); // Generate a new pattern for the particles
+        console.log(`[DEBUG] Transition started: particleState=${particleState}, stateStartTime=${stateStartTime}, targetParticleOpacity will be 255`);
+      } else if (particleState === "background") {
+        // In background state: single key press organizes particles
+        console.log(`[DEBUG] Key pressed in background state: organizing particles`);
+        particleState = "organizing";
+        stateStartTime = millis();
+        generateNewPattern(); // Generate a new pattern for the particles
+        console.log(`[DEBUG] Transition to organizing: particleState=${particleState}, targetParticleOpacity will be 150`);
+      } else if (particleState === "organizing" || particleState === "visible") {
+        // Already organizing or visible: just change pattern
+        generateNewPattern();
       }
       
-      // Check if this key press should trigger a minor chord completion
-      let keyCombo = null;
-      if (keysPressed.size === 2) {
-        let keyArray = Array.from(keysPressed).sort();
-        keyCombo = keyArray.join(',');
-        
-        // Send MIDI note with possible adjustment for existing keys in minor chord
-        if (minorChordAdjustments[keyCombo] && minorChordAdjustments[keyCombo][key]) {
-          sendMIDINoteOnWithAdjustment(key, keyCombo);
-        } else {
-          sendMIDINoteOn(key);
-        }
-      } else {
-        sendMIDINoteOn(key);
-      }
-      
-      // Play sound for this newly pressed key
-      playNewSounds([key]);
-      
-      // Check for minor chord auto-completion after adding the new key
-      checkForMinorChordCompletion(keysPressed);
+      // Send MIDI note on
+      sendMIDINoteOn(key);
       
       // Trigger pattern change on any key press when particles are visible
       if (particleState === "visible" || particleState === "fading_in") {
         generateNewPattern();
       }
+    } else {
+      // Key is already pressed, still record the interaction for rapid interaction tracking
+      console.log(`[RAPID] Key ${key} already pressed, but interaction recorded for rapid detection`);
     }
   }
 }
@@ -529,8 +767,19 @@ function keyPressed() {
 function keyReleased() {
   let key = keyCode === 32 ? ' ' : String.fromCharCode(keyCode).toLowerCase();
   
+  // Handle arrow key releases
+  if (keyCode === LEFT_ARROW) {
+    unhighlightSVG('ArrowLeft');
+    return; // Don't process as WASD key
+  }
+  
+  if (keyCode === RIGHT_ARROW) {
+    unhighlightSVG('ArrowRight');
+    return; // Don't process as WASD key
+  }
+  
   // Only handle wasd keys
-  if (soundMap[key]) {
+  if (validKeys.includes(key)) {
     // Remove highlight from the corresponding SVG
     unhighlightSVG(key);
     
@@ -543,17 +792,27 @@ function keyReleased() {
     // Clean up timing tracking
     delete keyPressStartTimes[key];
     
-    // Clear auto-triggered keys when keys are released
-    clearAutoTriggeredKeys();
-    
-    // Reset combination tracking when keys are released
+    // Handle state transitions when keys are released
     if (keysPressed.size === 0) {
-      currentCombination = null;
-      lastKeyPressTime = millis(); // Start the 2-second timer
+      
+      if (particleState === "organizing") {
+        // Return to background random state when all keys released during organizing
+        console.log(`[DEBUG] All keys released during organizing: returning to background random state`);
+        particleState = "background";
+        stateStartTime = millis();
+        patternOrganized = false;
+      } else if (particleState === "visible") {
+        // Start timeout timer for visible state
+        lastKeyPressTime = millis(); // Start the 2-second timer
+        console.log(`[DEBUG] All keys released in visible state: Starting 2-second timeout timer at ${lastKeyPressTime}`);
+        console.log(`[DEBUG] Will transition to fading_out after 2 seconds, then to background with targetParticleOpacity=80`);
+      }
     } else {
-      // If there are still keys pressed, check for new minor chord completion
-      checkForMinorChordCompletion(keysPressed);
-      lastKeyPressTime = millis(); // Update last key press time
+      // If there are still keys pressed, update timing
+      if (particleState === "organizing" || particleState === "visible") {
+        lastKeyPressTime = millis(); // Update last key press time
+        console.log(`[DEBUG] Key released but others still pressed: Updated timer to ${lastKeyPressTime}`);
+      }
     }
   }
 }
@@ -616,28 +875,7 @@ function sendMIDINoteOn(key, velocity = 64) {
   }
 }
 
-function sendMIDINoteOnWithAdjustment(key, keyCombo, velocity = 64) {
-  if (midiOutput && midiNoteMap[key]) {
-    let note = midiNoteMap[key];
-    
-    // Check if we need to adjust the note for minor chord
-    if (minorChordAdjustments[keyCombo] && minorChordAdjustments[keyCombo][key]) {
-      note = minorChordAdjustments[keyCombo][key];
-      console.log(`Adjusting note for minor chord: ${key} -> ${note} (was ${midiNoteMap[key]})`);
-    }
-    
-    // Send MIDI note to all configured channels
-    midiChannels.forEach(channelNum => {
-      const channel = channelNum - 1; // Convert to 0-indexed for MIDI message
-      
-      // MIDI Note On message: [144 + channel, note, velocity]
-      const noteOnMessage = [144 + channel, note, velocity];
-      midiOutput.send(noteOnMessage);
-      
-      console.log(`MIDI Note On (Minor Chord): ${key} -> Note ${note}, Channel ${channelNum}, Velocity ${velocity}`);
-    });
-  }
-}
+
 
 function sendMIDINoteOff(key, velocity = 64) {
   if (midiOutput && midiNoteMap[key]) {

@@ -5,15 +5,31 @@ html, body {
   }
   canvas {
     display: block;
+    /* Canvas will be positioned within the main container */
   }
+  
+  /* Container to hold both canvas and controls together */
+  main {
+    position: relative;
+    display: inline-block;
+    margin: 50px auto;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+/* Video is now hidden and drawn to canvas */
+#slideshow-video {
+  display: none;
+}
 
 /* Control Interface Styles */
 .control-interface {
-  position: fixed;
-  bottom: 20px;
+  position: absolute;
+  top: 370px; /* Just below the 350px canvas height + small gap */
   left: 50%;
   transform: translateX(-50%);
   z-index: 1000;
+  /* Positioned directly below the canvas */
 }
 
 .control-circle {
@@ -71,5 +87,22 @@ html, body {
   right: 10px;
   top: 50%;
   transform: translateY(-50%);
+}
+
+/* Position forward and backward arrows in center */
+.backward-container {
+  left: 55px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 25px;
+}
+
+.forward-container {
+  right: 55px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 25px;
 }
   
