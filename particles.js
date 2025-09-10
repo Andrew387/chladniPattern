@@ -47,60 +47,14 @@ class Particle {
       this.edges();
       
       // Behavior depends on current particle state
-      if (particleState === "disorganizing") {
-        // Gradual disorganization - chaos builds up over time
-        let currentTimeMs = millis();
-        let timeInState = currentTimeMs - stateStartTime;
-        let progress = timeInState / disorganizeDuration;
-        progress = constrain(progress, 0, 1);
-        
-        // Gradually reduce pattern-seeking and increase chaos
-        let patternSeekStrength = 1 - progress; // Starts at 1, ends at 0
-        let chaosStrength = progress * progress; // Starts at 0, accelerates toward 1
-        
-        // Mix pattern seeking (diminishing) with chaos (increasing)
-        let patternForce = this.seek().mult(patternSeekStrength);
-        let chaosForce = p5.Vector.random2D().mult(chaosStrength * 0.5);
-        
-        this.acceleration.add(patternForce);
-        this.acceleration.add(chaosForce);
-        this.velocity.add(this.acceleration);
-        
-        // Speed limit increases with chaos
-        let maxSpeedMultiplier = 1 + (progress * 1.5); // 1x to 2.5x speed
-        this.velocity.limit(this.maxSpeed * maxSpeedMultiplier);
-        
-      } else if (particleState === "slideshow") {
-        // During slideshow, particles slowly settle and stop moving
-        this.velocity.mult(0.95); // Gradually slow down
-        
-      } else if (particleState === "random") {
-        // Random wandering movement
-        this.acceleration.add(p5.Vector.random2D().mult(0.1));
-        this.velocity.add(this.acceleration);
-        this.velocity.limit(this.maxSpeed * 1.5);
-        
-      } else if (particleState === "reorganizing") {
-        // Gradually seek the pattern with increasing strength
-        let currentTimeMs = millis();
-        let timeInState = currentTimeMs - stateStartTime;
-        let progress = timeInState / reorganizeDuration;
-        progress = constrain(progress, 0, 1);
-        
-        // Mix random movement with pattern seeking
-        let randomForce = p5.Vector.random2D().mult(0.1 * (1 - progress));
-        let seekForce = this.seek().mult(progress);
-        
-        this.acceleration.add(randomForce);
-        this.acceleration.add(seekForce);
-        this.velocity.add(this.acceleration);
-        this.velocity.limit(this.maxSpeed);
-        
-      } else { // "organized" state
-        // Normal pattern-seeking behavior
+      if (particleState === "visible" || particleState === "fading_in" || particleState === "fading_out") {
+        // Normal pattern-seeking behavior when particles are visible or transitioning
         this.acceleration.add(this.seek());
         this.velocity.add(this.acceleration);
         this.velocity.limit(this.maxSpeed);
+      } else {
+        // When hidden, particles slowly settle and stop moving
+        this.velocity.mult(0.98); // Gradually slow down
       }
       
       this.position.add(this.velocity);

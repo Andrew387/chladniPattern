@@ -21,24 +21,29 @@ let randomDuration = 600;         // How long particles move randomly
 let reorganizeDuration = 150;     // How long particles take to settle into pattern (reduced for quicker changes)
 
 // ===== SLIDESHOW SYSTEM =====
-let slideshowDuration = 3000;     // Total duration for slideshow (3 seconds)
+let slideshowDuration = 44000;    // Total duration for one complete cycle (12 seconds - 3 seconds per key)
 let sentenceDuration = 1000;      // Duration each sentence displays (1 second)
 let fadeInDuration = 300;         // Fade in duration for sentences
 let fadeOutDuration = 300;        // Fade out duration for sentences
-let particleFadeDuration = 500;   // How long particles take to fade out/in
+let particleFadeDuration = 2000;  // How long particles take to fade out/in (much slower, more gradual)
+let particleTimeout = 2000;       // Time to wait before returning to slideshow (2 seconds)
 
-// Slideshow state
-let slideshowState = "none";      // "fading_out", "showing", "fading_in", "none"
+// Slideshow state - NOW RUNS CONTINUOUSLY BY DEFAULT
+let slideshowState = "showing";   // "fading_out", "showing", "fading_in", "particles"
 let slideshowStartTime = 0;
 let currentSentenceIndex = 0;
-let currentSlideshowKey = null;
-let particleOpacity = 255;
+let currentSlideshowKey = 'w';    // Start with first key
+let particleOpacity = 0;          // Start with particles hidden
+let lastKeyPressTime = 0;         // Track when keys were last pressed
+let slideshowPauseTime = 0;       // Track where slideshow was paused
+let slideshowKeys = ['w', 'a', 's', 'd']; // Order of slideshow progression
+let currentKeyIndex = 0;          // Which key's slideshow we're currently showing
 
 // Text content for each key - Watch building process
 const slideshowTexts = {
   'w': [
     "Video 1 of chapter 1",
-    "Video 2 of chapter 1",
+    "Video 2 of chapter 1", 
     "Video 3 of chapter 1",
     "Video 4 of chapter 1",
   ],
@@ -63,18 +68,15 @@ const slideshowTexts = {
 };
 
 // State management
-let particleState = "organized";   // "disorganizing", "random", "reorganizing", "organized"
+let particleState = "hidden";     // "hidden", "fading_in", "visible", "fading_out"
 let stateStartTime = 0;           // When current state began
 let targetM = m;                  // Target pattern values
 let targetN = n;
 let originalM = m;                // Original pattern values before disorganization
 let originalN = n;
 
-// Key press timing for distinguishing press vs hold
+// Key press timing
 let keyPressStartTimes = {};      // Track when each key was first pressed
-let quickChangeThreshold = 100;   // Time in ms to consider a "quick press"
-let holdThreshold = 300;          // Time in ms before key hold triggers randomness
-let keysSlideshowTriggered = new Set(); // Track which keys have already triggered slideshow in current hold
 
 // ===== SOUND SYSTEM =====
 let sounds = {};
@@ -99,7 +101,7 @@ const midiNoteMap = {
   'w': 60,  // C4 (Middle C)
   'a': 64,  // E4
   's': 67,  // G4  
-  'd': 76   // E5 (E_top - octave higher)
+  'd': 69   // A4
 };
 
 // MIDI channels to send each key to (all keys trigger all channels)
@@ -179,6 +181,10 @@ function setup() {
   
   // Initialize MIDI
   initializeMIDI();
+  
+  // Start the slideshow immediately
+  slideshowStartTime = millis();
+  slideshowState = "showing";
 }
 
 function draw() {
@@ -188,199 +194,124 @@ function draw() {
   let currentTimeMs = millis();
   let timeInState = currentTimeMs - stateStartTime;
   
+  // Check if we should return to slideshow after 2 seconds of no key presses
+  if (keysPressed.size === 0 && lastKeyPressTime > 0 && 
+      (currentTimeMs - lastKeyPressTime >= particleTimeout) && 
+      particleState === "visible") {
+    // Start fading out particles to return to slideshow
+    particleState = "fading_out";
+    stateStartTime = currentTimeMs;
+    lastKeyPressTime = 0; // Reset the timer
+  }
+  
   switch(particleState) {
-    case "disorganizing":
-      // Check if any key has been held long enough to trigger slideshow
-      let shouldTriggerSlideshow = false;
-      let triggerKey = null;
-      for (let key in keyPressStartTimes) {
-        if (keyPressStartTimes[key] && 
-            (currentTimeMs - keyPressStartTimes[key] >= disorganizeDuration) &&
-            !keysSlideshowTriggered.has(key)) {
-          shouldTriggerSlideshow = true;
-          triggerKey = key;
-          console.log("SLIDESHOW TRIGGERED! Key", key, "held for", currentTimeMs - keyPressStartTimes[key], "ms");
-          break;
-        }
-      }
-      
-      if (shouldTriggerSlideshow) {
-        // Mark this key as having triggered a slideshow
-        keysSlideshowTriggered.add(triggerKey);
-        
-        // Start slideshow mode
-        slideshowState = "fading_out";
-        slideshowStartTime = currentTimeMs;
-        currentSentenceIndex = 0;
-        // Get the triggered key for the slideshow
-        currentSlideshowKey = triggerKey;
-        // Turn off all MIDI notes
-        for (let key of keysPressed) {
-          sendMIDINoteOff(key);
-        }
-        particleState = "slideshow";
-        stateStartTime = currentTimeMs;
-      }
-      // Check if no keys are held - if so, revert to original pattern
-      else if (keysPressed.size === 0) {
-        targetM = originalM;
-        targetN = originalN;
-        particleState = "reorganizing";
-        stateStartTime = currentTimeMs;
-      }
-      // Stay in disorganizing state while keys are held (don't transition to random early)
-      break;
-      
-    case "reorganizing":
-      // Check if keys are held during reorganization - go to disorganizing state
-      if (keysPressed.size > 0) {
-        // Check if any key has been held long enough to trigger disorganization
-        let shouldGoDisorganizing = false;
-        for (let key of keysPressed) {
-          if (keyPressStartTimes[key] && (currentTimeMs - keyPressStartTimes[key] > holdThreshold)) {
-            shouldGoDisorganizing = true;
-            break;
-          }
-        }
-        
-        if (shouldGoDisorganizing) {
-          // Store current pattern as original before disorganizing
-          originalM = m;
-          originalN = n;
-          particleState = "disorganizing";
-          stateStartTime = currentTimeMs;
-        }
-      } else if (timeInState >= reorganizeDuration) {
-        particleState = "organized";
-        stateStartTime = currentTimeMs;
-      }
-      break;
-      
-    case "organized":
-      // Check if keys are held - go to disorganizing state
-      if (keysPressed.size > 0) {
-        // Check if any key has been held long enough to trigger disorganization
-        let shouldGoDisorganizing = false;
-        for (let key of keysPressed) {
-          if (keyPressStartTimes[key] && (currentTimeMs - keyPressStartTimes[key] > holdThreshold)) {
-            shouldGoDisorganizing = true;
-            break;
-          }
-        }
-        
-        if (shouldGoDisorganizing) {
-          // Store current pattern as original before disorganizing
-          originalM = m;
-          originalN = n;
-          particleState = "disorganizing";
-          stateStartTime = currentTimeMs;
-        }
-      }
-      break;
-      
-    case "slideshow":
-      // Handle slideshow progression - slideshow plays to completion regardless of key state
-      handleSlideshowState(currentTimeMs);
-      break;
-      
-    case "random":
-      // Check if any key has been held long enough to trigger slideshow
-      let shouldTriggerSlideshowRandom = false;
-      let triggerKeyRandom = null;
-      for (let key in keyPressStartTimes) {
-        if (keyPressStartTimes[key] && 
-            (currentTimeMs - keyPressStartTimes[key] >= disorganizeDuration) &&
-            !keysSlideshowTriggered.has(key)) {
-          shouldTriggerSlideshowRandom = true;
-          triggerKeyRandom = key;
-          break;
-        }
-      }
-      
-      if (shouldTriggerSlideshowRandom) {
-        // Mark this key as having triggered a slideshow
-        keysSlideshowTriggered.add(triggerKeyRandom);
-        
-        // Start slideshow mode
-        slideshowState = "fading_out";
-        slideshowStartTime = currentTimeMs;
-        currentSentenceIndex = 0;
-        // Get the triggered key for the slideshow
-        currentSlideshowKey = triggerKeyRandom;
-        // Turn off all MIDI notes
-        for (let key of keysPressed) {
-          sendMIDINoteOff(key);
-        }
-        particleState = "slideshow";
-        stateStartTime = currentTimeMs;
-      }
-      // Stay in random state while keys are held
-      // Only transition to reorganizing when keys are released (handled in keyReleased)
-      break;
-  }
-  
-  // Only draw particles if not in the middle of showing slideshow text
-  if (slideshowState !== "showing") {
-    for (let i=0; i<particles.length; i++) {
-      particles[i].update();
-      particles[i].display();
-    }
-  } else {
-    // Still update particles during slideshow to maintain state, but don't display
-    for (let i=0; i<particles.length; i++) {
-      particles[i].update();
-    }
-  }
-}
-
-function handleSlideshowState(currentTimeMs) {
-  let timeInSlideshow = currentTimeMs - slideshowStartTime;
-  
-  switch(slideshowState) {
-    case "fading_out":
-      // Fade out particles
-      let fadeOutProgress = timeInSlideshow / particleFadeDuration;
-      particleOpacity = max(0, 255 * (1 - fadeOutProgress));
-      
-      if (timeInSlideshow >= particleFadeDuration) {
-        slideshowState = "showing";
-        slideshowStartTime = currentTimeMs;
-        currentSentenceIndex = 0;
-      }
-      break;
-      
-    case "showing":
-      // Show sentences one by one
-      let sentenceProgress = timeInSlideshow / sentenceDuration;
-      currentSentenceIndex = floor(sentenceProgress);
-      
-      // Check if slideshow is complete
-      if (timeInSlideshow >= slideshowDuration) {
-        slideshowState = "fading_in";
-        slideshowStartTime = currentTimeMs;
-      }
+    case "hidden":
+      // Particles are hidden, show continuous slideshow
+      handleContinuousSlideshow(currentTimeMs);
       break;
       
     case "fading_in":
-      // Fade in particles
-      let fadeInProgress = timeInSlideshow / particleFadeDuration;
+      // Fade in particles while pausing slideshow
+      let fadeInProgress = timeInState / particleFadeDuration;
+      // Apply easing for smoother transition (ease-out)
+      fadeInProgress = 1 - Math.pow(1 - fadeInProgress, 3);
       particleOpacity = min(255, 255 * fadeInProgress);
       
-      if (timeInSlideshow >= particleFadeDuration) {
-        // Return to organized state
-        slideshowState = "none";
-        particleState = "organized";
+      if (timeInState >= particleFadeDuration) {
+        particleState = "visible";
         stateStartTime = currentTimeMs;
-        particleOpacity = 255;
-        currentSlideshowKey = null;
+        particleOpacity = 255; // Ensure full opacity
+      }
+      
+      // Draw fading particles
+      for (let i=0; i<particles.length; i++) {
+        particles[i].update();
+        particles[i].display();
+      }
+      break;
+      
+    case "visible":
+      // Particles are visible, slideshow is paused
+      // Update last key press time if keys are still being pressed
+      if (keysPressed.size > 0) {
+        lastKeyPressTime = currentTimeMs;
+      }
+      
+      // Draw particles
+      for (let i=0; i<particles.length; i++) {
+        particles[i].update();
+        particles[i].display();
+      }
+      break;
+      
+    case "fading_out":
+      // Fade out particles to return to slideshow
+      let fadeOutProgress = timeInState / particleFadeDuration;
+      // Apply easing for smoother transition (ease-in)
+      fadeOutProgress = Math.pow(fadeOutProgress, 3);
+      particleOpacity = max(0, 255 * (1 - fadeOutProgress));
+      
+      if (timeInState >= particleFadeDuration) {
+        particleState = "hidden";
+        stateStartTime = currentTimeMs;
+        particleOpacity = 0;
+        
+        // Resume slideshow from where it was paused
+        resumeSlideshow(currentTimeMs);
+      }
+      
+      // Draw fading particles
+      for (let i=0; i<particles.length; i++) {
+        particles[i].update();
+        particles[i].display();
       }
       break;
   }
+}
+
+function handleContinuousSlideshow(currentTimeMs) {
+  let totalElapsedTime = currentTimeMs - slideshowStartTime;
   
-  // Render slideshow if we're showing text
-  if (slideshowState === "showing") {
-    renderSlideshow();
+  // Calculate total slide progression across all chapters
+  let totalSlideProgress = totalElapsedTime / sentenceDuration;
+  let totalSlideIndex = floor(totalSlideProgress);
+  
+  // Calculate total number of slides across all chapters
+  let totalSlides = 0;
+  for (let key of slideshowKeys) {
+    totalSlides += slideshowTexts[key].length;
   }
+  
+  // Loop through all slides once, then restart from beginning
+  totalSlideIndex = totalSlideIndex % totalSlides;
+  
+  // Find which chapter and slide within that chapter
+  let slideCount = 0;
+  for (let i = 0; i < slideshowKeys.length; i++) {
+    let keySlideCount = slideshowTexts[slideshowKeys[i]].length;
+    if (totalSlideIndex < slideCount + keySlideCount) {
+      currentKeyIndex = i;
+      currentSlideshowKey = slideshowKeys[i];
+      currentSentenceIndex = totalSlideIndex - slideCount;
+      break;
+    }
+    slideCount += keySlideCount;
+  }
+  
+  // Render the slideshow
+  renderSlideshow();
+}
+
+function pauseSlideshow(currentTimeMs) {
+  // Calculate and store how much time has elapsed in the current slideshow
+  slideshowPauseTime = currentTimeMs - slideshowStartTime;
+  console.log("Slideshow paused at:", slideshowPauseTime, "ms");
+}
+
+function resumeSlideshow(currentTimeMs) {
+  // Resume slideshow from where it was paused
+  slideshowStartTime = currentTimeMs - slideshowPauseTime;
+  console.log("Slideshow resumed from:", slideshowPauseTime, "ms");
 }
 
 function renderSlideshow() {
@@ -393,9 +324,11 @@ function renderSlideshow() {
     let sentenceIndex = min(currentSentenceIndex, sentences.length - 1);
     let currentSentence = sentences[sentenceIndex];
     
-    // Calculate fade for text
-    let timeInSlideshow = millis() - slideshowStartTime;
-    let timeInCurrentSentence = timeInSlideshow % sentenceDuration;
+    // Calculate fade for text based on sentence timing
+    let totalElapsedTime = millis() - slideshowStartTime;
+    let keyDuration = slideshowDuration / slideshowKeys.length;
+    let timeInCurrentKey = totalElapsedTime % keyDuration;
+    let timeInCurrentSentence = timeInCurrentKey % sentenceDuration;
     let textAlpha = 255;
     
     // Fade in/out for each sentence
@@ -419,23 +352,7 @@ function chladni (x, y) {
          cos(m * PI * x / L) * cos(n * PI * y / L);
 }
 
-function startPatternChange() {
-  // Store the current pattern as the original before changing
-  originalM = m;
-  originalN = n;
-  
-  // Generate new target pattern values
-  targetM = floor(random(minMN, maxMN));
-  targetN = floor(random(minMN, maxMN));
-  
-  if (targetM === targetN) {
-    targetM = floor(random(minMN, maxMN));
-  }
-  
-  // Start the disorganization phase
-  particleState = "disorganizing";
-  stateStartTime = millis();
-}
+
 
 function generateNewPattern() {
   // Generate new pattern values immediately
@@ -449,15 +366,11 @@ function generateNewPattern() {
   // Apply the new pattern immediately
   m = newM;
   n = newN;
-  
-  // Start quick reorganization
-  particleState = "reorganizing";
-  stateStartTime = millis();
 }
 
 function mousePressed() {
-  // Only allow pattern change if currently organized
-  if (particleState === "organized") {
+  // Only allow pattern change if particles are visible
+  if (particleState === "visible") {
     generateNewPattern();
   }
 }
@@ -573,6 +486,15 @@ function keyPressed() {
       
       keysPressed.add(key);
       keyPressStartTimes[key] = millis(); // Record the start time of the key press
+      lastKeyPressTime = millis(); // Update last key press time
+      
+      // If this is the first key press and we're showing slideshow, pause it and start particles
+      if (keysPressed.size === 1 && particleState === "hidden") {
+        pauseSlideshow(millis());
+        particleState = "fading_in";
+        stateStartTime = millis();
+        generateNewPattern(); // Generate a new pattern for the particles
+      }
       
       // Check if this key press should trigger a minor chord completion
       let keyCombo = null;
@@ -596,8 +518,8 @@ function keyPressed() {
       // Check for minor chord auto-completion after adding the new key
       checkForMinorChordCompletion(keysPressed);
       
-      // Trigger immediate pattern change on any new key press (except during slideshow)
-      if (particleState === "organized" || particleState === "reorganizing") {
+      // Trigger pattern change on any key press when particles are visible
+      if (particleState === "visible" || particleState === "fading_in") {
         generateNewPattern();
       }
     }
@@ -621,28 +543,17 @@ function keyReleased() {
     // Clean up timing tracking
     delete keyPressStartTimes[key];
     
-    // Clear slideshow tracking for this key
-    keysSlideshowTriggered.delete(key);
-    
     // Clear auto-triggered keys when keys are released
     clearAutoTriggeredKeys();
     
     // Reset combination tracking when keys are released
     if (keysPressed.size === 0) {
       currentCombination = null;
-      
-      // Don't interrupt slideshow - let it play to completion
-      // If we're in random state and no keys are held, start reorganizing
-      if (particleState === "random") {
-        particleState = "reorganizing";
-        stateStartTime = millis();
-        // Set the new pattern values
-        m = targetM;
-        n = targetN;
-      }
+      lastKeyPressTime = millis(); // Start the 2-second timer
     } else {
       // If there are still keys pressed, check for new minor chord completion
       checkForMinorChordCompletion(keysPressed);
+      lastKeyPressTime = millis(); // Update last key press time
     }
   }
 }
