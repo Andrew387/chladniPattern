@@ -94,6 +94,18 @@ let particleFadeDuration = 2000;  // How long particles take to fade out/in (muc
 let particleTimeout = 2000;       // Time to wait before returning to video (2 seconds)
 let videoFadeDuration = 1000;     // How long video takes to fade in/out
 
+// Video transition system
+let videoTransitionState = "playing"; // "playing", "delay", "fading_out", "fading_in"
+let videoTransitionStartTime = 0;
+let videoDelayDuration = 5000; // 5 seconds delay between videos
+let nextVideoQueued = false; // Flag to track if user requested next video during delay
+
+// Video scaling system
+let videoIsFullscreen = false; // Track if video is in fullscreen mode
+let videoWasFullscreenBeforeFade = false; // Track if video was fullscreen when fade started
+let videoScaleFactor = 1.0; // Current scale factor (1.0 = normal size, higher = towards fullscreen)
+let targetVideoScaleFactor = 1.0; // Target scale factor for smooth transitions
+
 // Video sequence data - all videos in order
 const videoSequence = [
   // Chapter 1
@@ -167,10 +179,27 @@ const midiChannels = [1, 2]; // Add more channels as needed for more instruments
 // Valid WASD keys for interaction
 const validKeys = ['w', 'a', 's', 'd'];
 
+// ===== SOUND SYSTEM =====
+let sounds = {}; // Object to store sound files
+
+// Sound mappings for each celestial body
+const soundMap = {
+  'w': 'C.wav',        // Eclipse (W key - top) - C note
+  'a': 'E.wav',        // Moon (A key - left) - E note  
+  's': 'G.wav',        // Orbit (S key - bottom) - G note
+  'd': 'E_top.wav'     // Sun (D key - right) - E_top note
+};
+
 
 
 function preload() {
-  // Audio files removed - using video sound instead
+  // Load sound files from SoundsChopard folder
+  for (let key in soundMap) {
+    let soundFile = soundMap[key];
+    sounds[key] = loadSound(`SoundsChopard/${soundFile}`);
+    console.log(`[SOUND] Loading sound for ${key}: ${soundFile}`);
+  }
+  
   // MIDI functionality remains active
 }
 
@@ -185,6 +214,16 @@ function setup() {
   // Initialize MIDI
   initializeMIDI();
   
+  // Check if sounds loaded properly
+  let soundsLoaded = 0;
+  let totalSounds = Object.keys(soundMap).length;
+  for (let key in sounds) {
+    if (sounds[key].isLoaded()) {
+      soundsLoaded++;
+    }
+  }
+  console.log(`[SOUND] Loaded ${soundsLoaded}/${totalSounds} sound files`);
+  
   // Get reference to video element and create p5 wrapper
   videoElement = document.getElementById('slideshow-video');
   if (videoElement) {
@@ -198,8 +237,12 @@ function setup() {
       p5VideoElement.hide(); // Hide the default video element
       p5VideoElement.volume(0.7); // Set video volume to 70%
       
-      // Add event listener for when video ends to automatically play next video
-      p5VideoElement.onended(nextVideo);
+      // Add event listener for when video ends to start transition
+      p5VideoElement.onended(() => {
+        if (videoTransitionState === "playing") {
+          startVideoTransition();
+        }
+      });
       
       console.log(`[DEBUG] p5.js video element created successfully with: ${videoSequence[currentVideoIndex]}`);
     } catch (error) {
@@ -219,10 +262,17 @@ function setup() {
     });
     
     // Add event listener for when HTML video ends
-    videoElement.addEventListener('ended', nextVideo);
+    videoElement.addEventListener('ended', () => {
+      if (videoTransitionState === "playing") {
+        startVideoTransition();
+      }
+    });
     
     // Set the initial video source
     videoElement.src = videoSequence[currentVideoIndex];
+    
+    // Initialize video scale based on starting chapter
+    initializeVideoScale();
     
     // Don't auto-play the video immediately due to browser autoplay policies
     // Instead, we'll handle the first play on user interaction
@@ -241,7 +291,7 @@ function draw() {
   
   // Only log every 60 frames to avoid spam
   if (frameCount % 60 === 0) {
-    console.log(`[DEBUG] Frame: particleState=${particleState}, keysPressed=${keysPressed.size}, timeInState=${timeInState}, videoOpacity=${videoOpacity.toFixed(3)}, targetVideoOpacity=${targetVideoOpacity.toFixed(3)}, particleOpacity=${particleOpacity.toFixed(1)}, targetParticleOpacity=${targetParticleOpacity.toFixed(1)}`);
+    console.log(`[DEBUG] Frame: particleState=${particleState}, videoTransitionState=${videoTransitionState}, videoFullscreen=${videoIsFullscreen}, wasFullscreenBeforeFade=${videoWasFullscreenBeforeFade}, videoScale=${videoScaleFactor.toFixed(2)}->${targetVideoScaleFactor.toFixed(2)}, keysPressed=${keysPressed.size}, timeInState=${timeInState}, videoOpacity=${videoOpacity.toFixed(3)}, targetVideoOpacity=${targetVideoOpacity.toFixed(3)}, particleOpacity=${particleOpacity.toFixed(1)}, targetParticleOpacity=${targetParticleOpacity.toFixed(1)}`);
   }
   
   // Check for key hold longer than 2 seconds to trigger video fade out
@@ -317,6 +367,9 @@ function draw() {
         // Reset rapid interaction system when returning to background
         resetRapidInteraction();
         
+        // Clear fullscreen fade tracking since we're returning to normal video
+        videoWasFullscreenBeforeFade = false;
+        
         // Resume video if it was paused
         resumeVideo();
       } else {
@@ -334,15 +387,21 @@ function draw() {
       break;
   }
   
-  // Apply smooth transitions to both particle and video opacity
+  // Handle video transitions (fade in/out and delays)
+  handleVideoTransitions();
+  
+  // Apply smooth transitions to particle opacity, video opacity, and video scale
   let particleLerpSpeed = 0.08; // Adjust this for faster/slower particle transitions
   let videoLerpSpeed = 0.06; // Slightly slower video transitions for smoother effect
+  let videoScaleLerpSpeed = 0.05; // Slower scaling for smooth transition
   
   let oldParticleOpacity = particleOpacity;
   let oldVideoOpacity = videoOpacity;
+  let oldVideoScaleFactor = videoScaleFactor;
   
   particleOpacity = lerp(particleOpacity, targetParticleOpacity, particleLerpSpeed);
   videoOpacity = lerp(videoOpacity, targetVideoOpacity, videoLerpSpeed);
+  videoScaleFactor = lerp(videoScaleFactor, targetVideoScaleFactor, videoScaleLerpSpeed);
   
   // Debug log when there's a significant opacity transition happening
   if ((abs(particleOpacity - targetParticleOpacity) > 5 || abs(videoOpacity - targetVideoOpacity) > 0.05) && frameCount % 30 === 0) {
@@ -382,20 +441,98 @@ function calculateVideoDisplaySize(videoElement) {
   let videoAspectRatio = videoNaturalWidth / videoNaturalHeight;
   let canvasAspectRatio = width / height;
   
-  let displayWidth, displayHeight;
-  
-  // Scale the video to fit within the canvas while maintaining aspect ratio
+  // Calculate normal (small) size first
+  let normalWidth, normalHeight;
   if (videoAspectRatio > canvasAspectRatio) {
-    // Video is wider than canvas - fit to width
-    displayWidth = width * 0.5; // Use 50% of canvas width for smaller video
-    displayHeight = displayWidth / videoAspectRatio;
+    normalWidth = width * 0.5; // Use 50% of canvas width for smaller video
+    normalHeight = normalWidth / videoAspectRatio;
   } else {
-    // Video is taller than canvas - fit to height
-    displayHeight = height * 0.5; // Use 50% of canvas height for smaller video
-    displayWidth = displayHeight * videoAspectRatio;
+    normalHeight = height * 0.5; // Use 50% of canvas height for smaller video
+    normalWidth = normalHeight * videoAspectRatio;
   }
   
+  // Calculate fullscreen size - fit completely within canvas boundaries
+  let fullscreenWidth, fullscreenHeight;
+  
+  // Choose the constraining dimension to ensure video fits entirely within canvas
+  if (videoAspectRatio > canvasAspectRatio) {
+    // Video is wider relative to canvas - constrain by canvas width
+    fullscreenWidth = width;
+    fullscreenHeight = fullscreenWidth / videoAspectRatio;
+  } else {
+    // Video is taller relative to canvas - constrain by canvas height  
+    fullscreenHeight = height;
+    fullscreenWidth = fullscreenHeight * videoAspectRatio;
+  }
+  
+  // Double-check that we don't exceed canvas boundaries
+  if (fullscreenWidth > width || fullscreenHeight > height) {
+    console.log(`[DEBUG] Fullscreen video size exceeded canvas: ${fullscreenWidth}x${fullscreenHeight} vs canvas ${width}x${height}`);
+    // Recalculate using the more restrictive dimension
+    if (fullscreenWidth > width) {
+      fullscreenWidth = width;
+      fullscreenHeight = fullscreenWidth / videoAspectRatio;
+    }
+    if (fullscreenHeight > height) {
+      fullscreenHeight = height;
+      fullscreenWidth = fullscreenHeight * videoAspectRatio;
+    }
+  }
+  
+  // Determine which scale factor to use based on fade state
+  let currentScaleFactor = videoScaleFactor;
+  if (videoWasFullscreenBeforeFade && (particleState === "visible" || targetVideoOpacity < 1)) {
+    // During fade from fullscreen to particles, use the scale factor that was active when fade started
+    currentScaleFactor = calculateFullscreenScaleFactor();
+  }
+  
+  // Interpolate between normal and fullscreen sizes based on scale factor
+  // Scale factor: 1.0 = normal size, 2.0 = fullscreen size
+  let scaleLerpFactor = currentScaleFactor - 1.0; // Convert to 0.0-1.0 range
+  let displayWidth = lerp(normalWidth, fullscreenWidth, scaleLerpFactor);
+  let displayHeight = lerp(normalHeight, fullscreenHeight, scaleLerpFactor);
+  
   return { width: displayWidth, height: displayHeight };
+}
+
+function calculateFullscreenScaleFactor() {
+  // This returns what the scale factor should be for fullscreen mode
+  // We can adjust this value to control the scaling transition
+  return 2.0; // 2.0 means fullscreen is 2x the interpolation from normal
+}
+
+function getCurrentChapter() {
+  // Determine which chapter the current video belongs to
+  let currentVideoPath = videoSequence[currentVideoIndex];
+  if (currentVideoPath.includes('Chapter_01')) return 1;
+  if (currentVideoPath.includes('Chapter_02')) return 2;
+  if (currentVideoPath.includes('Chapter_03')) return 3;
+  if (currentVideoPath.includes('Chapter_04')) return 4;
+  return 1; // Default to chapter 1
+}
+
+function shouldStartInFullscreen() {
+  // Check if current video should start in fullscreen mode
+  let chapter = getCurrentChapter();
+  return chapter === 3 || chapter === 4;
+}
+
+function initializeVideoScale() {
+  // Set initial video scale based on chapter
+  let chapter = getCurrentChapter();
+  let currentVideo = videoSequence[currentVideoIndex];
+  
+  if (shouldStartInFullscreen()) {
+    console.log(`[DEBUG] Video: ${currentVideo} (Chapter ${chapter}) - starting in fullscreen mode`);
+    videoIsFullscreen = true;
+    videoScaleFactor = calculateFullscreenScaleFactor();
+    targetVideoScaleFactor = calculateFullscreenScaleFactor();
+  } else {
+    console.log(`[DEBUG] Video: ${currentVideo} (Chapter ${chapter}) - starting in normal mode`);
+    videoIsFullscreen = false;
+    videoScaleFactor = 1.0;
+    targetVideoScaleFactor = 1.0;
+  }
 }
 
 function drawVideoToCanvas() {
@@ -435,7 +572,7 @@ function drawVideoToCanvas() {
         
         // Only log video drawing occasionally to avoid spam
         if (frameCount % 120 === 0) {
-          console.log(`[DEBUG] Drew video to canvas: opacity=${videoOpacity.toFixed(3)}, pos=(${x.toFixed(1)},${y.toFixed(1)}), size=(${videoDisplayWidth.toFixed(1)},${videoDisplayHeight.toFixed(1)}), using=${p5VideoElement ? 'p5Video' : 'htmlVideo'}`);
+          console.log(`[DEBUG] Drew video to canvas: opacity=${videoOpacity.toFixed(3)}, pos=(${x.toFixed(1)},${y.toFixed(1)}), size=(${videoDisplayWidth.toFixed(1)},${videoDisplayHeight.toFixed(1)}), canvas=(${width},${height}), scale=${videoScaleFactor.toFixed(2)}, using=${p5VideoElement ? 'p5Video' : 'htmlVideo'}`);
         }
       } catch (error) {
         console.error(`[DEBUG] Error drawing video to canvas:`, error);
@@ -455,6 +592,12 @@ function drawVideoToCanvas() {
 }
 
 function pauseVideo() {
+  // Remember if video was fullscreen when pausing for particle mode
+  if (videoIsFullscreen) {
+    videoWasFullscreenBeforeFade = true;
+    console.log(`[DEBUG] Video was fullscreen, preserving size for fade out`);
+  }
+  
   if (p5VideoElement) {
     p5VideoElement.pause();
     console.log(`[DEBUG] p5 Video paused`);
@@ -468,6 +611,10 @@ function pauseVideo() {
 }
 
 function resumeVideo() {
+  // Clear the fullscreen fade tracking when resuming video
+  videoWasFullscreenBeforeFade = false;
+  console.log(`[DEBUG] Resuming video and clearing fullscreen fade tracking`);
+  
   if (p5VideoElement) {
     p5VideoElement.play();
     console.log(`[DEBUG] p5 Video resumed`);
@@ -484,9 +631,44 @@ function resumeVideo() {
 }
 
 function nextVideo() {
+  console.log(`[DEBUG] nextVideo called - current state: ${videoTransitionState}`);
+  
+  // If we're already in delay or transition, user wants to skip to next immediately
+  if (videoTransitionState === "delay" || videoTransitionState === "fading_out" || videoTransitionState === "fading_in") {
+    nextVideoQueued = true;
+    console.log(`[DEBUG] Next video queued - will skip current transition`);
+    skipToNextVideo();
+    return;
+  }
+  
+  // If currently playing, start fade out transition
+  if (videoTransitionState === "playing") {
+    startVideoTransition();
+  }
+}
+
+function startVideoTransition() {
+  console.log(`[DEBUG] Starting video transition from current video`);
+  videoTransitionState = "fading_out";
+  videoTransitionStartTime = millis();
+  targetVideoOpacity = 0;
+}
+
+function skipToNextVideo() {
+  console.log(`[DEBUG] Skipping to next video immediately`);
   // Move to next video in sequence
   currentVideoIndex = (currentVideoIndex + 1) % videoSequence.length;
   console.log(`[DEBUG] Moving to next video: ${videoSequence[currentVideoIndex]} (index ${currentVideoIndex})`);
+  
+  // Reset transition state, opacity, and initialize scale based on chapter
+  videoTransitionState = "playing";
+  targetVideoOpacity = 1;
+  videoOpacity = 1;
+  nextVideoQueued = false;
+  videoWasFullscreenBeforeFade = false;
+  
+  // Initialize video scale based on chapter (Chapters 3&4 start fullscreen)
+  initializeVideoScale();
   
   // Update p5 video element
   if (p5VideoElement) {
@@ -497,7 +679,11 @@ function nextVideo() {
     p5VideoElement = createVideo(videoSequence[currentVideoIndex]);
     p5VideoElement.hide();
     p5VideoElement.volume(0.7); // Set video volume to 70%
-    p5VideoElement.onended(nextVideo);
+    p5VideoElement.onended(() => {
+      if (videoTransitionState === "playing") {
+        startVideoTransition();
+      }
+    });
     
     // If video was playing, start the new one
     if (videoStarted) {
@@ -514,10 +700,115 @@ function nextVideo() {
   }
 }
 
+function setVideoFullscreen() {
+  if (!videoIsFullscreen) {
+    videoIsFullscreen = true;
+    targetVideoScaleFactor = calculateFullscreenScaleFactor();
+    console.log(`[DEBUG] Setting video to fullscreen mode - scaling from ${videoScaleFactor.toFixed(2)} to ${targetVideoScaleFactor.toFixed(2)}`);
+  } else {
+    console.log(`[DEBUG] Video already in fullscreen mode - no change`);
+  }
+}
+
+function handleVideoTransitions() {
+  let currentTime = millis();
+  let timeInTransition = currentTime - videoTransitionStartTime;
+  
+  switch(videoTransitionState) {
+    case "fading_out":
+      if (timeInTransition >= videoFadeDuration || nextVideoQueued) {
+        // Fade out complete, start delay
+        console.log(`[DEBUG] Fade out complete, starting delay period`);
+        videoTransitionState = "delay";
+        videoTransitionStartTime = currentTime;
+        targetVideoOpacity = 0;
+        
+        if (nextVideoQueued) {
+          skipToNextVideo();
+        }
+      } else {
+        // Calculate fade out progress
+        let fadeProgress = timeInTransition / videoFadeDuration;
+        targetVideoOpacity = 1 - fadeProgress;
+      }
+      break;
+      
+    case "delay":
+      // Keep video opacity at 0 during delay
+      targetVideoOpacity = 0;
+      
+      if (timeInTransition >= videoDelayDuration || nextVideoQueued) {
+        // Delay complete, move to next video and start fade in
+        console.log(`[DEBUG] Delay complete, switching to next video`);
+        currentVideoIndex = (currentVideoIndex + 1) % videoSequence.length;
+        
+        // Initialize video scale based on chapter when changing videos
+        videoWasFullscreenBeforeFade = false;
+        
+        // Set scale based on chapter (after updating currentVideoIndex)
+        initializeVideoScale();
+        
+        // Update video elements
+        if (p5VideoElement) {
+          p5VideoElement.remove();
+          p5VideoElement = createVideo(videoSequence[currentVideoIndex]);
+          p5VideoElement.hide();
+          p5VideoElement.volume(0.7);
+          p5VideoElement.onended(() => {
+            if (videoTransitionState === "playing") {
+              startVideoTransition();
+            }
+          });
+          
+          if (videoStarted) {
+            p5VideoElement.play();
+          }
+        }
+        
+        if (videoElement) {
+          videoElement.src = videoSequence[currentVideoIndex];
+          if (videoStarted) {
+            videoElement.play();
+          }
+        }
+        
+        videoTransitionState = "fading_in";
+        videoTransitionStartTime = currentTime;
+        nextVideoQueued = false;
+      }
+      break;
+      
+    case "fading_in":
+      if (timeInTransition >= videoFadeDuration) {
+        // Fade in complete, return to playing state
+        console.log(`[DEBUG] Fade in complete, video playing normally`);
+        videoTransitionState = "playing";
+        targetVideoOpacity = 1;
+      } else {
+        // Calculate fade in progress
+        let fadeProgress = timeInTransition / videoFadeDuration;
+        targetVideoOpacity = fadeProgress;
+      }
+      break;
+  }
+}
+
 function previousVideo() {
+  console.log(`[DEBUG] previousVideo called - current state: ${videoTransitionState}`);
+  
   // Move to previous video in sequence
   currentVideoIndex = (currentVideoIndex - 1 + videoSequence.length) % videoSequence.length;
   console.log(`[DEBUG] Moving to previous video: ${videoSequence[currentVideoIndex]} (index ${currentVideoIndex})`);
+  
+  // Reset transition state, opacity, and initialize scale based on chapter
+  videoTransitionState = "playing";
+  targetVideoOpacity = 1;
+  videoOpacity = 1;
+  nextVideoQueued = false;
+  videoWasFullscreenBeforeFade = false;
+  
+  // Initialize video scale based on chapter (Chapters 3&4 start fullscreen)
+  initializeVideoScale();
   
   // Update p5 video element
   if (p5VideoElement) {
@@ -528,7 +819,11 @@ function previousVideo() {
     p5VideoElement = createVideo(videoSequence[currentVideoIndex]);
     p5VideoElement.hide();
     p5VideoElement.volume(0.7); // Set video volume to 70%
-    p5VideoElement.onended(nextVideo);
+    p5VideoElement.onended(() => {
+      if (videoTransitionState === "playing") {
+        startVideoTransition();
+      }
+    });
     
     // If video was playing, start the new one
     if (videoStarted) {
@@ -684,7 +979,25 @@ function unhighlightSVG(key) {
   }
 }
 
-// Sound functions removed - using video audio instead
+// ===== SOUND PLAYBACK FUNCTIONS =====
+
+function playSound(key) {
+  if (sounds[key] && sounds[key].isLoaded()) {
+    // Set volume to a reasonable level
+    sounds[key].setVolume(0.3);
+    sounds[key].play();
+    console.log(`[SOUND] Playing sound for ${key}: ${soundMap[key]}`);
+  } else {
+    console.log(`[SOUND] Sound not loaded for ${key}`);
+  }
+}
+
+function stopSound(key) {
+  if (sounds[key] && sounds[key].isPlaying()) {
+    sounds[key].stop();
+    console.log(`[SOUND] Stopping sound for ${key}`);
+  }
+}
 
 function keyPressed() {
   let key = keyCode === 32 ? ' ' : String.fromCharCode(keyCode).toLowerCase();
@@ -718,6 +1031,25 @@ function keyPressed() {
     // Highlight the corresponding SVG
     highlightSVG(key);
     
+    // Handle video transitions for moon, sun, orbit, eclipse buttons
+    // If user is in between videos (delay or transition), trigger next video immediately
+    // If currently playing video, toggle fullscreen mode
+    if ((videoTransitionState === "delay" || videoTransitionState === "fading_out" || videoTransitionState === "fading_in") && 
+        particleState === "background") {
+      console.log(`[DEBUG] User pressed ${key} during video transition - triggering next video`);
+      nextVideo(); // This will call skipToNextVideo due to current state
+    } else if (videoTransitionState === "playing" && particleState === "background") {
+      // Only go to fullscreen if video has actually started playing
+      // For the first interaction that starts the video, don't go fullscreen
+      if (videoStarted) {
+        console.log(`[DEBUG] User pressed ${key} during video playback - setting to fullscreen mode`);
+        setVideoFullscreen();
+      } else {
+        console.log(`[DEBUG] User pressed ${key} - starting video in normal mode (first interaction)`);
+        // Video will start normally without going to fullscreen
+      }
+    }
+    
     // Add key to pressed set if not already there
     if (!keysPressed.has(key)) {
       keysPressed.add(key);
@@ -750,6 +1082,9 @@ function keyPressed() {
         generateNewPattern();
       }
       
+      // Play sound for this key
+      playSound(key);
+      
       // Send MIDI note on
       sendMIDINoteOn(key);
       
@@ -760,6 +1095,9 @@ function keyPressed() {
     } else {
       // Key is already pressed, still record the interaction for rapid interaction tracking
       console.log(`[RAPID] Key ${key} already pressed, but interaction recorded for rapid detection`);
+      
+      // Still play sound even if key is already pressed (for rapid interactions)
+      playSound(key);
     }
   }
 }
@@ -782,6 +1120,9 @@ function keyReleased() {
   if (validKeys.includes(key)) {
     // Remove highlight from the corresponding SVG
     unhighlightSVG(key);
+    
+    // Stop sound for this key
+    stopSound(key);
     
     // Send MIDI note off
     sendMIDINoteOff(key);

@@ -20,6 +20,7 @@ html, body {
 /* Video is now hidden and drawn to canvas */
 #slideshow-video {
   display: none;
+  transition: opacity 1s ease-in-out;
 }
 
 /* Control Interface Styles */
