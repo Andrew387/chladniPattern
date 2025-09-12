@@ -5,10 +5,8 @@ html, body {
   }
   canvas {
     display: block;
-    /* Canvas will be positioned within the main container */
   }
   
-  /* Container to hold both canvas and controls together */
   main {
     position: relative;
     display: inline-block;
@@ -17,19 +15,16 @@ html, body {
     transform: translateX(-50%);
   }
 
-/* Video is now hidden and drawn to canvas */
 #slideshow-video {
   display: none;
 }
 
-/* Control Interface Styles */
 .control-interface {
   position: absolute;
-  top: 370px; /* Just below the 350px canvas height + small gap */
+  top: 370px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 1000;
-  /* Positioned directly below the canvas */
 }
 
 .control-circle {
@@ -64,7 +59,6 @@ html, body {
   object-fit: contain;
 }
 
-/* Position each SVG according to WASD layout */
 .eclipse-container {
   top: 10px;
   left: 50%;
@@ -89,7 +83,6 @@ html, body {
   transform: translateY(-50%);
 }
 
-/* Position forward and backward arrows in center */
 .backward-container {
   left: 55px;
   top: 50%;

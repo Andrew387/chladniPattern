@@ -20,7 +20,6 @@ class Particle {
       } else if (this.position.y < h1) {
         this.position.y = h2;
       }
-      
     }
     
     seek() {
@@ -46,28 +45,23 @@ class Particle {
     update() {
       this.edges();
       
-      // Behavior depends on current particle state and pattern organization
       if (patternOrganized && (particleState === "organizing" || particleState === "visible" || particleState === "fading_out")) {
-        // Pattern-seeking behavior when organized
         this.acceleration.add(this.seek());
         this.velocity.add(this.acceleration);
         this.velocity.limit(this.maxSpeed);
       } else if (particleState === "background" || !patternOrganized) {
-        // Random movement behavior when in background or not organized
-        // Add some random movement to keep particles moving
         let randomForce = p5.Vector.random2D();
-        randomForce.mult(0.02); // Small random force
+        randomForce.mult(0.02);
         this.acceleration.add(randomForce);
         
-        // Add slight drift towards center to prevent particles from clustering at edges
         let center = createVector(width/2, height/2);
         let toCenter = p5.Vector.sub(center, this.position);
         toCenter.normalize();
-        toCenter.mult(0.001); // Very weak centering force
+        toCenter.mult(0.001);
         this.acceleration.add(toCenter);
         
         this.velocity.add(this.acceleration);
-        this.velocity.limit(this.maxSpeed * 0.5); // Slower movement in background
+        this.velocity.limit(this.maxSpeed * 0.5);
       }
       
       this.position.add(this.velocity);
